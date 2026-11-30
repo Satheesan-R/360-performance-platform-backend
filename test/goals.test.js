@@ -328,6 +328,9 @@ test('check-in history is paginated and goes through goal visibility checks', as
 
 test('Goals HTTP API authenticates every route and supports the full plan-to-check-in flow', async (t) => {
   const f = fixture(t);
+  t.mock.method(User, 'findOne', (filter) => query(
+    filter._id === userId && filter.status === f.user.status && filter.role === f.user.role ? f.user : null,
+  ));
   t.mock.method(GoalPlan, 'create', async (data) => ({ ...data, _id: planId, status: 'draft' }));
   t.mock.method(Goal, 'create', async ([data]) => [{ ...data, _id: goalId, status: 'draft' }]);
   t.mock.method(KeyResult, 'create', async ([data]) => [{ ...data, _id: keyId, checkInCount: 0 }]);
@@ -340,9 +343,8 @@ test('Goals HTTP API authenticates every route and supports the full plan-to-che
   t.mock.method(GoalCheckIn, 'countDocuments', async () => 0);
   const server = await new Promise((resolve) => { const listener = app.listen(0, '127.0.0.1', () => resolve(listener)); });
   t.after(() => new Promise((resolve) => server.close(resolve)));
-  const token = jwt.sign(auth, process.env.JWT_SECRET);
   const request = (method, path, body, authenticated = true) => fetch(`http://127.0.0.1:${server.address().port}/api${path}`, {
-    method, headers: { 'Content-Type': 'application/json', ...(authenticated ? { Authorization: `Bearer ${token}` } : {}) },
+    method, headers: { 'Content-Type': 'application/json', ...(authenticated ? { Authorization: `Bearer ${jwt.sign({ ...auth, role: f.user.role }, process.env.JWT_SECRET)}` } : {}) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   const routes = [

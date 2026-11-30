@@ -14,6 +14,7 @@ const frameworkRoutes = require('./modules/performance-framework/routes/framewor
 const templateRoutes = require('./modules/review-templates/routes/templateroutes');
 const cycleRoutes = require('./modules/review-cycles/routes/cycleroutes');
 const settingsRoutes = require('./modules/settings/routes/settingsroutes');
+const goalRoutes = require('./modules/goals/routes/goalroutes');
 
 const app = express();
 
@@ -38,6 +39,7 @@ app.use('/api/settings', settingsRoutes);
 app.use('/api/support', require('./modules/support/routes/supportroutes'));
 app.use('/api/performance-frameworks', frameworkRoutes);
 app.use('/api/review-templates', templateRoutes);
+app.use('/api', goalRoutes);
 
 app.use((req, res) => {
   res.status(404).json({ success: false, message: 'Route not found' });
