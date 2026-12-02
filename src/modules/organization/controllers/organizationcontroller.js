@@ -5,7 +5,7 @@ const employmentTypeService = require('../services/employmenttypeservice');
 const hierarchyService = require('../services/hierarchyservice');
 const structure = require('../services/structurequeries');
 const assignments = require('../services/structureassignments');
-const { departmentHierarchy } = require('../services/departmenthierarchy');
+const { departmentHierarchy, managedDepartments } = require('../services/departmenthierarchy');
 
 const handle = (operation, key, status = 200) => async (req, res, next) => {
   try {
@@ -27,6 +27,7 @@ module.exports = {
   departmentSummary: handle(() => departmentService.departmentSummary(), 'summary'),
   departmentEmployees: handle((req) => structure.departmentEmployees(req.params.id, req.query)),
   departmentHierarchy: handle((req) => departmentHierarchy(req.params.id)),
+  managedDepartments: handle((req) => managedDepartments(req.user.id), 'departments'),
   departmentTeams: handle(async (req) => {
     await structure.getDepartment(req.params.id);
 

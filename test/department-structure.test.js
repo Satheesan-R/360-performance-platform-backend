@@ -6,6 +6,7 @@ const jwt = require('jsonwebtoken');
 process.env.JWT_SECRET = 'department-structure-test-secret';
 
 const app = require('../src/app');
+const User = require('../src/modules/auth/models/usermodel');
 const Organization = require('../src/modules/organization/models/organization');
 const Department = require('../src/modules/organization/models/department');
 const Team = require('../src/modules/organization/models/team');
@@ -160,6 +161,12 @@ test('department and team view endpoints enforce access and return UI response s
   t.mock.method(Department, 'findOne', () => chain({ _id: departmentId }));
   t.mock.method(Team, 'find', () => chain([]));
   t.mock.method(Employee, 'find', () => chain([]));
+  t.mock.method(User, 'findOne', (filter) => chain({ sessionVersion: 0, employee: filter.role === 'department_manager' ? employeeId : null }));
+  t.mock.method(Employee, 'exists', async () => ({ _id: employeeId }));
+  t.mock.method(Department, 'find', (filter) => {
+    assert.deepEqual(filter, { organizationId: org, headEmployeeId: employeeId, status: 'active' });
+    return chain([{ _id: departmentId }]);
+  });
   t.mock.method(queries, 'getDepartment', async () => ({ _id: departmentId, name: 'Engineering' }));
   t.mock.method(queries, 'getTeam', async () => ({ _id: teamId, name: 'Frontend' }));
   t.mock.method(queries, 'departmentEmployees', async () => ({ employees: [], pagination: { total: 0 } }));
@@ -174,6 +181,17 @@ test('department and team view endpoints enforce access and return UI response s
   });
   t.after(() => new Promise((resolve) => server.close(resolve)));
 
+  for (const [role, status] of [[null, 401], ['employee', 403], ['department_manager', 200]]) {
+    const response = await fetch('http://127.0.0.1:' + server.address().port + '/api/departments/managed', {
+      headers: role ? { Authorization: 'Bearer ' + jwt.sign({ id: otherId, role }, process.env.JWT_SECRET) } : {},
+    });
+    assert.equal(response.status, status);
+    if (status === 200) {
+      const { departments: managed } = await response.json();
+      assert.deepEqual(managed.map(({ department }) => department._id), [departmentId]);
+    }
+  }
+
   for (const [method, path, key] of [
     ['GET', '/api/departments/summary', 'summary'],
     ['GET', `/api/departments/${departmentId}`, 'department'],
@@ -185,13 +203,13 @@ test('department and team view endpoints enforce access and return UI response s
     ['PATCH', `/api/employees/${employeeId}/team`, 'employee'],
     ['DELETE', `/api/departments/${departmentId}`, 'department'],
   ]) {
-    for (const role of [null, 'employee', 'hr', 'admin']) {
+    for (const role of [null, 'employee', 'department_manager', 'hr', 'admin']) {
       const response = await fetch(`http://127.0.0.1:${server.address().port}${path}`, {
         method,
-        headers: role ? { Authorization: `Bearer ${jwt.sign({ role }, process.env.JWT_SECRET)}` } : {},
+        headers: role ? { Authorization: `Bearer ${jwt.sign({ id: otherId, role }, process.env.JWT_SECRET)}` } : {},
       });
 
-      assert.equal(response.status, !role ? 401 : role === 'employee' ? 403 : 200);
+      assert.equal(response.status, !role ? 401 : ['hr', 'admin'].includes(role) ? 200 : 403);
       if (['hr', 'admin'].includes(role)) {
         assert.ok(Object.hasOwn(await response.json(), key));
       }

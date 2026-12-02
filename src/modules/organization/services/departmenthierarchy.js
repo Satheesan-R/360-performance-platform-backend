@@ -1,3 +1,5 @@
+const User = require('../../auth/models/usermodel');
+const Department = require('../models/department');
 const Team = require('../models/team');
 const Employee = require('../../auth/models/employee');
 const {
@@ -47,19 +49,41 @@ async function departmentHierarchy(id) {
   const organization = await company();
   const department = await departmentRecord(id, organization._id);
 
+  return buildHierarchy(department, organization._id);
+}
+
+async function buildHierarchy(department, organizationId, includeEmploymentType = false) {
   const [teams, employees] = await Promise.all([
-    Team.find({ departmentId: department._id, organizationId: organization._id })
+    Team.find({ departmentId: department._id, organizationId })
       .sort({ name: 1, _id: 1 })
       .populate('teamLeadEmployeeId', 'employeeNumber firstName lastName jobTitle workEmail')
       .lean(),
-    Employee.find({ departmentId: department._id, ...employeeScope(organization._id) })
-      .select(employeeFields)
+    Employee.find({ departmentId: department._id, ...employeeScope(organizationId) })
+      .select(includeEmploymentType ? employeeFields + ' employmentTypeId employmentTypeName' : employeeFields)
       .sort({ firstName: 1, lastName: 1, _id: 1 })
-      .populate(employeeRelations)
+      .populate(includeEmploymentType
+        ? [...employeeRelations, { path: 'employmentTypeId', select: 'name' }]
+        : employeeRelations)
       .lean(),
   ]);
 
   return groupHierarchy(department, teams, employees);
 }
 
-module.exports = { departmentHierarchy, groupHierarchy };
+async function managedDepartments(userId) {
+  const organization = await company();
+  const user = await User.findOne({ _id: userId, role: 'department_manager', status: 'active' })
+    .select('employee').lean();
+  if (!user?.employee) return [];
+  const manager = await Employee.exists({ _id: user.employee, ...employeeScope(organization._id) });
+  if (!manager) return [];
+
+  const departments = await Department.find({
+    organizationId: organization._id, headEmployeeId: manager._id, status: 'active',
+  }).sort({ name: 1, _id: 1 })
+    .populate('headEmployeeId', 'employeeNumber firstName lastName jobTitle workEmail')
+    .lean();
+  return Promise.all(departments.map((department) => buildHierarchy(department, organization._id, true)));
+}
+
+module.exports = { departmentHierarchy, managedDepartments, groupHierarchy };
