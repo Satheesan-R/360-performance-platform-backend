@@ -1,6 +1,7 @@
 const organizationService = require('../services/organizationservice');
 const departmentService = require('../services/departmentservice');
 const teamService = require('../services/teamservice');
+const { managedTeams } = require('../services/managedteams');
 const employmentTypeService = require('../services/employmenttypeservice');
 const hierarchyService = require('../services/hierarchyservice');
 const structure = require('../services/structurequeries');
@@ -37,6 +38,7 @@ module.exports = {
   teamDetails: handle((req) => structure.getTeam(req.params.id), 'team'),
   teamEmployees: handle((req) => structure.teamEmployees(req.params.id, req.query)),
   teams: handle((req) => teamService.listTeams(req.query)),
+  managedTeams: handle((req) => managedTeams(req.user.id), 'teams'),
   createTeam: handle((req) => teamService.createTeam(req.body), 'team', 201),
   updateTeam: handle((req) => teamService.updateTeam(req.params.id, req.body), 'team'),
   employmentTypes: handle((req) => employmentTypeService.listEmploymentTypes(req.query)),
