@@ -46,6 +46,29 @@ async function validateDepartments(template) {
   }
 }
 
+function withCoreSection(sections, framework) {
+  const manual = (sections || []).filter((section) => !section.core);
+  if (framework.coreWeight === undefined) return manual;
+  const ids = (framework.competencies || []).filter((item) => item.core).map((item) => String(item._id));
+  const existing = (sections || []).find((section) => section.core);
+  const departmental = manual.map((section) => ({
+    ...section, competencyIds: (section.competencyIds || []).filter((id) => !ids.includes(String(id))),
+  })).filter((section) => section.competencyIds.length || section.kpiIds?.length || section.questions?.length || section.allowComments !== false);
+  return [{
+    ...(existing?._id ? { _id: existing._id } : {}),
+    core: true, title: 'Core Competencies', competencyIds: ids, kpiIds: [],
+    questions: [], required: true, allowComments: false, commentsRequired: false, evidenceRequired: false,
+  }, ...departmental];
+}
+
+function templateCriteria(template, framework) {
+  const selected = new Set((template.sections || []).flatMap((section) =>
+    [...(section.competencyIds || []), ...(section.kpiIds || [])].map(String)));
+  const criteria = effectiveCriteria(framework, selected);
+  if (framework.coreWeight === undefined && criteria.some((item) => item.effectiveWeight > 0 && !selected.has(item.criterionId))) fail('Include every positively weighted framework criterion before activating the template');
+  return criteria;
+}
+
 function validateCriteria(template, framework) {
   for (const section of template.sections || []) {
     for (const [field, kind] of [['competencyIds', 'competencies'], ['kpiIds', 'kpis']]) {
@@ -61,12 +84,18 @@ function requireTemplateReady(template, framework) {
   requireScoringReady(framework);
   if (!template.sections?.length) fail('Add at least one section before activating the template');
   validateCriteria(template, framework);
-  const selected = new Set();
+  if (framework.coreWeight !== undefined) {
+    const core = template.sections.filter((section) => section.core);
+    const ids = (framework.competencies || []).filter((item) => item.core).map((item) => String(item._id));
+    if (core.length !== 1 || !core[0].required || ids.length !== core[0].competencyIds.length ||
+        ids.some((id) => !core[0].competencyIds.some((selected) => String(selected) === id))) {
+      fail('Save the template to include the required Core Competencies section');
+    }
+  }
   for (const section of template.sections) {
     if (!section.competencyIds?.length && !section.kpiIds?.length && !section.questions?.length && section.allowComments === false) fail('Each active template section needs criteria, questions or a comment field');
-    for (const id of [...(section.competencyIds || []), ...(section.kpiIds || [])]) selected.add(String(id));
   }
-  if (effectiveCriteria(framework).some((item) => item.effectiveWeight > 0 && !selected.has(item.criterionId))) fail('Include every positively weighted framework criterion before activating the template');
+  templateCriteria(template, framework);
 }
 
 function frameworkForTemplate(template) {
@@ -76,6 +105,8 @@ function frameworkForTemplate(template) {
 
 module.exports = {
   resolveFramework,
+  withCoreSection,
+  templateCriteria,
   validateEmploymentTypes,
   employmentTypeLookup,
   validateDepartments,

@@ -39,6 +39,7 @@ async function createTemplate(body, userId) {
   if (!await User.exists({ _id: userId, status: 'active', role: { $in: ['hr', 'admin'] } })) fail('An active HR or admin account is required', 403);
   const candidate = { ...data, organizationId: organization._id };
   const framework = await relations.resolveFramework(candidate);
+  data.sections = candidate.sections = relations.withCoreSection(data.sections, framework);
   if (framework.status === 'archived') fail('Choose a draft or active framework');
   await relations.validateEmploymentTypes(candidate, framework);
   await relations.validateDepartments(candidate);
@@ -63,6 +64,10 @@ async function updateTemplate(id, body) {
   const frozen = !switching && status !== 'draft' ? relations.frameworkForTemplate(existing) : null;
   const framework = frozen || await relations.resolveFramework(candidate);
   if (status !== 'archived') {
+    const savedCore = existing.sections?.find((section) => section.core);
+    const manual = (candidate.sections || []).filter((section) => !section.core && (!savedCore || !section._id || String(section._id) !== String(savedCore._id)));
+    candidate.sections = relations.withCoreSection(savedCore ? [savedCore, ...manual] : manual, framework);
+    if (data.sections || savedCore || framework.coreWeight !== undefined) data.sections = candidate.sections;
     if (!frozen && framework.status === 'archived') fail('Choose a draft or active framework');
     relations.validateCriteria(candidate, framework);
     if (Object.hasOwn(data, 'departmentIds') || (status === 'active' && existing.status !== 'active')) {
