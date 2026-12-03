@@ -7,8 +7,10 @@ const { scoringSummary, requireValidWeights } = require('./criteriavalidation');
 const { versionFilter } = require('./criterionservice');
 const { requireScoringReady, scoringStatus } = require('./scoringvalidation');
 
+const { createCoreCompetencies } = require('./corecompetencies');
+
 const statuses = ['draft', 'active', 'archived'];
-const allowed = ['name', 'description', 'applicableEmploymentTypeIds', 'applicableJobRoles', 'status'];
+const allowed = ['name', 'description', 'applicableEmploymentTypeIds', 'applicableJobRoles', 'status', 'enableCoreCompetencies', 'coreWeight'];
 const populate = [
   { path: 'applicableEmploymentTypeIds', select: 'name code isActive' },
   { path: 'createdBy', select: 'email role' },
@@ -20,6 +22,14 @@ function parseFields(body, create = false) {
   if (unknown.length) fail(`Unknown fields: ${unknown.join(', ')}`);
   if (!Object.keys(body).length) fail('At least one field is required');
   const data = {};
+  if (Object.hasOwn(body, 'coreWeight')) {
+    if (typeof body.coreWeight !== 'number' || !Number.isFinite(body.coreWeight) || body.coreWeight < 0 || body.coreWeight > 100) fail('Core weight must be between 0 and 100');
+    data.coreWeight = body.coreWeight;
+  }
+  if (Object.hasOwn(body, 'enableCoreCompetencies')) {
+    if (create || body.enableCoreCompetencies !== true) fail('Core competency migration is an explicit update');
+    data.enableCoreCompetencies = true;
+  }
   for (const key of ['name', 'description']) {
     if (Object.hasOwn(body, key)) {
       if (typeof body[key] !== 'string') fail(`${key} must be text`);
@@ -72,7 +82,7 @@ async function createFramework(body, userId) {
     fail('An active HR or admin account is required', 403);
   }
   await validateEmploymentTypes(data.applicableEmploymentTypeIds, organization._id);
-  const framework = await Framework.create({ ...data, organizationId: organization._id, createdBy: userId });
+  const framework = await Framework.create({ ...data, coreWeight: data.coreWeight ?? 50, competencies: createCoreCompetencies(), organizationId: organization._id, createdBy: userId });
   await framework.populate(populate);
   return overview(framework);
 }
@@ -94,7 +104,24 @@ async function updateFramework(id, body) {
   if (Object.hasOwn(data, 'applicableEmploymentTypeIds') || (data.status === 'active' && existing.status !== 'active')) {
     await validateEmploymentTypes(data.applicableEmploymentTypeIds ?? existing.applicableEmploymentTypeIds, organization._id);
   }
-  if ((data.status || existing.status) === 'active') requireScoringReady(existing);
+  if (data.enableCoreCompetencies) {
+    delete data.enableCoreCompetencies;
+    if (existing.coreWeight === undefined) {
+      if (existing.status !== 'draft') fail('Move the framework to draft before enabling core competencies', 409);
+      data.coreWeight ??= 50;
+      const competencies = [...(existing.competencies || [])];
+      for (const core of createCoreCompetencies()) {
+        const index = competencies.findIndex((item) => item.category === 'behavioral' && item.name.toLowerCase() === core.name.toLowerCase());
+        if (index < 0) competencies.push(core);
+        else competencies[index] = { ...competencies[index], ...core };
+      }
+      if (competencies.length > 100) fail('A framework can contain at most 100 competencies');
+      data.competencies = competencies;
+    }
+  }
+  if (data.coreWeight !== undefined && existing.coreWeight === undefined && !data.competencies) fail('Enable core competencies before configuring core weight');
+  if (!Object.keys(data).length) return overview(existing);
+  if ((data.status || existing.status) === 'active') requireScoringReady({ ...existing, ...data });
   const framework = await Framework.findOneAndUpdate(versionFilter(existing), { $set: data, $inc: { __v: 1 } }, { new: true, runValidators: true }).populate(populate);
   if (!framework) fail('Framework changed while saving. Reload and try again', 409);
   return overview(framework);

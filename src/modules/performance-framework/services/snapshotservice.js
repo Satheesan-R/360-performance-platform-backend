@@ -7,7 +7,7 @@ function snapshotConfiguration(framework) {
   // Detached JSON captures labels, criterion targets and rules, not live refs.
   return JSON.parse(JSON.stringify({ name: framework.name, description: framework.description || '',
     applicableEmploymentTypeIds: framework.applicableEmploymentTypeIds || [], applicableJobRoles: framework.applicableJobRoles || [],
-    competencies: framework.competencies || [], kpis: framework.kpis || [], ...settings(framework), scoringFormulaVersion: 1 }));
+    competencies: framework.competencies || [], kpis: framework.kpis || [], ...settings(framework), ...(framework.coreWeight === undefined ? {} : { coreWeight: framework.coreWeight }), scoringFormulaVersion: framework.coreWeight === undefined ? 1 : 2 }));
 }
 
 async function createSnapshot(id, userId, body) {

@@ -11,6 +11,7 @@ const performanceFrameworkSchema = new mongoose.Schema({
   applicableJobRoles: [{ type: String, trim: true, maxlength: 200 }],
   competencies: { type: [competencySchema], default: [] },
   kpis: { type: [kpiSchema], default: [] },
+  coreWeight: { type: Number, min: 0, max: 100 },
   ratingScale: { type: ratingScaleSchema, default: null },
   categoryWeights: { type: categoryWeightsSchema, default: null },
   reviewerWeights: { type: reviewerWeightsSchema, default: null },

@@ -1,18 +1,29 @@
 const { fail } = require('../../organization/services/validation');
 const { requireScoringReady } = require('./scoringvalidation');
 
-function effectiveCriteria(framework) {
+function effectiveCriteria(framework, selectedIds) {
   requireScoringReady(framework);
-  const competencies = (framework.competencies || []).filter((item) => (item.status || 'active') === 'active');
+  const activeCompetencies = (framework.competencies || []).filter((item) => (item.status || 'active') === 'active');
+  const competencies = activeCompetencies.filter((item) => !item.core);
   const kpis = (framework.kpis || []).filter((item) => (item.status || 'active') === 'active');
   const competencyShare = competencies.reduce((sum, item) => sum + item.weight, 0);
-  return [
+  const departmental = [
     ...competencies.map((item) => {
       const categoryTotal = competencies.filter((other) => other.category === item.category).reduce((sum, other) => sum + other.weight, 0);
       const effectiveWeight = categoryTotal > 0 ? competencyShare * framework.categoryWeights[item.category] / 100 * item.weight / categoryTotal : 0;
       return { criterionId: String(item._id), type: 'competency', name: item.name, category: item.category, weight: item.weight, effectiveWeight };
     }),
     ...kpis.map((item) => ({ criterionId: String(item._id), type: 'kpi', name: item.name, weight: item.weight, effectiveWeight: item.weight })),
+  ];
+  if (framework.coreWeight === undefined) return departmental;
+  const selected = selectedIds ? departmental.filter((item) => selectedIds.has(item.criterionId)) : departmental;
+  const total = selected.reduce((sum, item) => sum + item.effectiveWeight, 0);
+  const departmentalWeight = 100 - framework.coreWeight;
+  if (departmentalWeight > 0 && total === 0) fail('Select at least one positively weighted departmental criterion');
+  const core = activeCompetencies.filter((item) => item.core);
+  return [
+    ...core.map((item) => ({ criterionId: String(item._id), type: 'competency', name: item.name, category: item.category, weight: item.weight, effectiveWeight: framework.coreWeight / core.length })),
+    ...selected.map((item) => ({ ...item, effectiveWeight: total ? item.effectiveWeight * departmentalWeight / total : 0 })),
   ];
 }
 

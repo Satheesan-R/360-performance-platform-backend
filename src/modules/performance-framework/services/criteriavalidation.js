@@ -34,14 +34,14 @@ function scoringSummary(framework) {
   const active = (items) => (items || []).filter((item) => (item.status || 'active') === 'active');
   const competencies = active(framework.competencies);
   const kpis = active(framework.kpis);
-  const all = [...competencies, ...kpis];
+  const all = [...competencies.filter((item) => !item.core), ...kpis];
   const totalWeight = all.reduce((sum, item) => sum + item.weight, 0);
   const weightsValid = all.every((item) => typeof item.weight === 'number' && Number.isFinite(item.weight) && item.weight >= 0 && item.weight <= 100);
   return {
     competencyCount: competencies.length,
     kpiCount: kpis.length,
     totalWeight,
-    weightsValid: weightsValid && all.length > 0 && Math.abs(totalWeight - 100) < 0.000001,
+    weightsValid: weightsValid && (framework.coreWeight === 100 || (all.length > 0 && Math.abs(totalWeight - 100) < 0.000001)),
   };
 }
 
