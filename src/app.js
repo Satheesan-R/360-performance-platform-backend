@@ -11,6 +11,7 @@ const hierarchyRoutes = require('./modules/organization/routes/hierarchyroutes')
 const frameworkRoutes = require('./modules/performance-framework/routes/frameworkroutes');
 const templateRoutes = require('./modules/review-templates/routes/templateroutes');
 const cycleRoutes = require('./modules/review-cycles/routes/cycleroutes');
+const overviewRoutes = require('./modules/goals/routes/overview.routes');
 
 const app = express();
 
@@ -30,6 +31,7 @@ app.use('/api/employment-types', employmentTypeRoutes);
 app.use('/api/hierarchy', hierarchyRoutes);
 app.use('/api/performance-frameworks', frameworkRoutes);
 app.use('/api/review-templates', templateRoutes);
+app.use('/api/goals', overviewRoutes);
 
 app.use((req, res) => {
   res.status(404).json({ success: false, message: 'Route not found' });
