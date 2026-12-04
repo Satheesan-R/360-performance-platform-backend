@@ -95,6 +95,50 @@ function assignment(ctx, q) {
   if (!owner || !units || (q.mode === 'propose' ? q.scope !== 'individual' : !canAssign(ctx, q.scope, owner, q))) return null;
   return { owner, ...units, scope: q.scope };
 }
+function visible(ctx, goal) {
+  if (!same(goal.organizationId, ctx.organization._id)) return false;
+  const owner = ctx.get('Employee', goal.ownerEmployeeId);
+  if (!owner || !same(owner.organizationId, ctx.organization._id)) return false;
+  if (ctx.admin || goal.level === 'organization') return true;
+  if (goal.level === 'department') {
+    const dep = department(ctx, goal.departmentId);
+    return Boolean(dep && (same(owner._id, ctx.employee._id) || same(ctx.employee.departmentId, dep._id)
+      || same(dep.headEmployeeId, ctx.employee._id)));
+  }
+  if (goal.level === 'team') {
+    const selected = team(ctx, goal.teamId);
+    return Boolean(selected && (same(ctx.employee.teamId, selected._id) || managesTeam(ctx, selected)));
+  }
+  return goal.level === 'individual' && (same(owner._id, ctx.employee._id)
+    || managerRole(ctx.user.role) && (same(owner.managerId, ctx.employee._id)
+      || managesDepartment(ctx, department(ctx, owner.departmentId)) || managesTeam(ctx, team(ctx, owner.teamId))));
+}
+function aligns(ctx, parent, child) {
+  // Explicit permitted edges and actual unit relationships, not just a rank.
+  if (parent.level === 'organization') return ['department', 'team', 'individual'].includes(child.scope);
+  if (parent.level === 'department') return ['team', 'individual'].includes(child.scope)
+    && same(parent.departmentId, child.departmentId);
+  return parent.level === 'team' && child.scope === 'individual' && same(parent.teamId, child.teamId);
+}
+function validChain(ctx, goal, planId, seen = new Set()) {
+  if (!goal || seen.has(id(goal._id)) || seen.size >= 4 || !same(goal.planId, planId)
+    || !same(goal.organizationId, ctx.organization._id) || !scopes.includes(goal.level)
+    || !['draft', 'active', 'completed', 'cancelled'].includes(goal.status)) return false;
+  seen.add(id(goal._id));
+  ctx.get('Goal', goal._id);
+  const owner = ctx.get('Employee', goal.ownerEmployeeId);
+  const units = membership(ctx, owner, goal.level, goal);
+  if (!units) return false;
+  if (goal.level === 'organization') return !goal.parentGoalId && !goal.standaloneReason && !goal.teamId && !goal.departmentId;
+  if (!goal.parentGoalId) return typeof goal.standaloneReason === 'string' && Boolean(goal.standaloneReason.trim());
+  if (goal.standaloneReason) return false;
+  const parent = ctx.get('Goal', goal.parentGoalId);
+  return Boolean(parent && aligns(ctx, parent, { scope: goal.level, ...units }) && validChain(ctx, parent, planId, seen));
+}
+function eligibleParent(ctx, goal, selected, planId) {
+  return Boolean(goal && ['draft', 'active'].includes(goal.status) && visible(ctx, goal)
+    && aligns(ctx, goal, selected) && validChain(ctx, goal, planId));
+}
 function capabilities(ctx) {
   const managedDepartments = [...ctx.maps.Department.values()].filter((doc) => department(ctx, doc._id) && managesDepartment(ctx, doc));
   const managedTeams = [...ctx.maps.Team.values()].filter((doc) => team(ctx, doc._id) && managesTeam(ctx, doc));
@@ -103,4 +147,51 @@ function capabilities(ctx) {
     organizationStatus: ctx.organization.status, managedDepartmentIds: managedDepartments.map((doc) => doc._id),
     managedTeamIds: managedTeams.map((doc) => doc._id), activeReportIds: reports.map((doc) => doc._id) });
 }
-module.exports = { creationCapabilities, assignment, view };
+function authorizeSelection(snapshot, q) {
+  const ctx = view(snapshot);
+  const plan = ctx.get('GoalPlan', q.planId);
+  if (!plan || !same(plan.organizationId, ctx.organization._id)) forbidden();
+  if (!['draft', 'active'].includes(plan.status)) fail('Goal Plan is no longer editable', 409);
+  const selected = assignment(ctx, q);
+  if (!selected) forbidden();
+  if (q.parentId) {
+    const parent = ctx.get('Goal', q.parentId);
+    if (parent && visible(ctx, parent) && ['completed', 'cancelled'].includes(parent.status)) fail('Parent Goal is no longer alignable', 409);
+    if (!eligibleParent(ctx, parent, selected, plan._id)) forbidden();
+  }
+  return { ctx, plan, selected, dependencies: [...ctx.dependencies.values()] };
+}
+function creationOptions(snapshot, q) {
+  const ctx = view(snapshot), access = capabilities(ctx);
+  if (!access[q.mode]) forbidden();
+  const plans = [...ctx.maps.GoalPlan.values()].filter((p) => same(p.organizationId, ctx.organization._id) && ['draft', 'active'].includes(p.status));
+  const chosenPlan = plans.find((p) => same(p._id, q.planId));
+  const candidates = [];
+  for (const scope of scopes) {
+    const units = scope === 'department' ? [...ctx.maps.Department.values()].map((doc) => ({ departmentId: id(doc._id) }))
+      : scope === 'team' ? [...ctx.maps.Team.values()].map((doc) => ({ teamId: id(doc._id) })) : [{}];
+    const owners = q.mode === 'propose' ? [ctx.employee] : [...ctx.maps.Employee.values()];
+    for (const unit of units) for (const owner of owners) {
+      const tuple = assignment(ctx, { mode: q.mode, scope, ownerId: id(owner._id), ...unit });
+      if (tuple) candidates.push(tuple);
+    }
+  }
+  const tuples = chosenPlan ? candidates : [];
+  const scoped = tuples.filter((row) => row.scope === q.scope);
+  const exact = scoped.filter((row) => (q.scope !== 'department' || same(row.departmentId, q.departmentId))
+    && (q.scope !== 'team' || same(row.teamId, q.teamId))
+    && (q.scope === 'department' || !q.departmentId) && (q.scope === 'team' || !q.teamId));
+  const selected = exact.find((row) => same(row.owner._id, q.mode === 'propose' ? ctx.employee._id : q.ownerId));
+  const choice = (key, model) => [...new Map(scoped.filter((row) => row[key]).map((row) => {
+    const doc = ctx.get(model, row[key]); return [id(doc._id), { id: id(doc._id), label: doc.name }];
+  })).values()];
+  return { plans: candidates.length ? plans.map((p) => ({ id: id(p._id), label: p.name })) : [],
+    scopes: scopes.filter((scope) => tuples.some((row) => row.scope === scope)).map((scope) => ({ id: scope, label: scope[0].toUpperCase() + scope.slice(1) })),
+    departments: q.scope === 'department' ? choice('departmentId', 'Department') : [],
+    teams: q.scope === 'team' ? choice('teamId', 'Team') : [],
+    owners: [...new Map(exact.map((row) => [id(row.owner._id), { id: id(row.owner._id), label: name(row.owner) }])).values()],
+    parents: selected ? [...ctx.maps.Goal.values()].filter((g) => eligibleParent(ctx, g, selected, chosenPlan._id))
+      .map((g) => ({ id: id(g._id), label: g.title, scope: g.level })) : [],
+    self: { id: id(ctx.employee._id), label: name(ctx.employee) }, access };
+}
+module.exports = { creationCapabilities, authorizeSelection, creationOptions, name };
