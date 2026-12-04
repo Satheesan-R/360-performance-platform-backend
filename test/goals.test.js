@@ -327,6 +327,13 @@ test('check-in history is paginated and goes through goal visibility checks', as
 });
 
 test('Goals HTTP API authenticates every route and supports the full plan-to-check-in flow', async (t) => {
+  // Retained foundation regression: mount it only in this isolated test harness.
+  // Production deliberately mounts the restarted router, without later workflows.
+  const legacyApp = require('express')();
+  legacyApp.use(require('express').json());
+  legacyApp.use('/api', require('../src/modules/goals/routes/goalroutes'));
+  legacyApp.use((req, res) => res.status(404).json({ success: false }));
+  legacyApp.use((error, req, res, next) => res.status(error.statusCode || 500).json({ success: false }));
   const f = fixture(t);
   t.mock.method(GoalPlan, 'create', async (data) => ({ ...data, _id: planId, status: 'draft' }));
   t.mock.method(Goal, 'create', async ([data]) => [{ ...data, _id: goalId, status: 'draft' }]);
@@ -338,7 +345,7 @@ test('Goals HTTP API authenticates every route and supports the full plan-to-che
   t.mock.method(Goal, 'countDocuments', async () => 1);
   t.mock.method(GoalCheckIn, 'find', () => query([]));
   t.mock.method(GoalCheckIn, 'countDocuments', async () => 0);
-  const server = await new Promise((resolve) => { const listener = app.listen(0, '127.0.0.1', () => resolve(listener)); });
+  const server = await new Promise((resolve) => { const listener = legacyApp.listen(0, '127.0.0.1', () => resolve(listener)); });
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const token = jwt.sign(auth, process.env.JWT_SECRET);
   const request = (method, path, body, authenticated = true) => fetch(`http://127.0.0.1:${server.address().port}/api${path}`, {
