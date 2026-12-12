@@ -43,9 +43,12 @@ async function withPlanLock(ctx, id, operation) {
   // completion, or metric changes. Both the current value and history commit together.
   return mongoose.connection.transaction(async (session) => {
     const plan = await GoalPlan.findOneAndUpdate(scoped(ctx, { _id: id }),
-      { $inc: { writeVersion: 1 } }, { new: true, session, timestamps: false });
+      { $inc: { writeVersion: 1 } }, { returnDocument: 'after', session, timestamps: false });
     if (!plan) v.fail('Goal plan was not found', 404);
-    return operation(plan, session);
+    const history = require('./history-writer');
+    await history.begin(session, { id:String(ctx.user._id) }, id, ctx.organizationId);
+    try { Object.assign(ctx, await access.context({id:String(ctx.user._id)},session)); const result = await operation(plan, session); await history.finish(session); return result; }
+    catch(error) { history.cancel(session); throw error; }
   });
 }
 
@@ -91,6 +94,7 @@ async function updatePlan(authUser, id, body) {
   const ctx = await access.context(authUser);
   access.requireAdmin(ctx);
   return withPlanLock(ctx, id, async (plan, session) => {
+    access.requireAdmin(ctx);
     const next = data.status || plan.status;
     const transitions = { draft: ['draft', 'active'], active: ['active', 'closed'], closed: ['archived'], archived: [] };
     if (!transitions[plan.status].includes(next)) v.fail('Invalid goal plan status transition', 409);
@@ -98,6 +102,7 @@ async function updatePlan(authUser, id, body) {
       v.fail('Closed or archived plans cannot be edited', 409);
     }
     if (plan.status !== 'draft' && ('startDate' in data || 'endDate' in data)) v.fail('Plan dates can only change while draft', 409);
+    if(['closed','archived'].includes(next)) await require('./completion-context').assertPlanClosureAllowed(ctx.organizationId,plan._id,session);
     Object.assign(plan, data);
     validDates(plan);
     await plan.save({ session });
@@ -144,7 +149,7 @@ async function createGoal(authUser, body) {
     await validateOwner(ctx, data, session);
     access.requireManage(ctx, { ...data, organizationId: ctx.organizationId });
     await validateParent(ctx, data, session);
-    const [goal] = await Goal.create([{ ...data, organizationId: ctx.organizationId, createdBy: ctx.user._id }], { session });
+    const [goal] = await Goal.create([{ ...data, organizationId: ctx.organizationId, createdBy: ctx.user._id, historySequence:0,historyCoverage:'complete',historyInitializedAt:new Date() }], { session });
     return { ...plain(goal), progress: 0, keyResults: [] };
   });
 }
@@ -203,6 +208,13 @@ async function updateGoal(authUser, id, body) {
     editablePlan(plan);
     const goal = await findGoal(ctx, id, session);
     access.requireManage(ctx, goal);
+    if (data.status === 'active') v.fail('Use the independent approval activation workflow; legacy activation/reopening is disabled', 409);
+    if(data.status==='completed') v.fail('Use the independent completion request and confirmation workflow',409);
+    // Restarted Goals cannot bypass versioned definitions or independent approval.
+    if (goal.creationMode !== undefined || goal.approval !== undefined || goal.version !== undefined
+      || goal.approvalRevision !== undefined || goal.currentSubmissionId !== undefined || goal.approvedSubmissionId !== undefined) {
+      v.fail('Restarted Goal lifecycle and material revisions require their approved workflow', 409);
+    }
     const next = data.status || goal.status;
     if (['completed', 'cancelled'].includes(goal.status)) {
       if (next !== 'active' || Object.keys(data).length !== 1) v.fail('Reopen the goal with status active before editing', 409);
@@ -216,82 +228,49 @@ async function updateGoal(authUser, id, body) {
     if (next === 'completed' && (!results.length || !results.every(v.achieved))) {
       v.fail('All key results must reach 100% before completing the goal', 409);
     }
+    // Historical legacy cancellation must not bypass configured dependencies.
+    if (next === 'cancelled') {
+      const configured = await Goal.exists({ planId:goal.planId, 'aggregationConfig.children.goalId':goal._id }).session(session);
+      if(configured) v.fail('Configured contributor cancellation requires the approved lifecycle workflow',409);
+    }
     Object.assign(goal, data);
     await goal.save({ session });
     return goalView(goal, results, plan);
   });
 }
 
+// Retained legacy entry points delegate to the sole versioned definition writer.
+// Old partial/startValue payloads are rejected; no implicit version or policy is inferred.
+function keyResultService() {
+  const { createKeyResultsRepository } = require('./key-results.repository');
+  const { createKeyResultsService } = require('./key-results.service');
+  return createKeyResultsService({ repository: createKeyResultsRepository() });
+}
 async function createKeyResult(authUser, goalId, body) {
-  const data = v.validateMetric(v.keyResultInput(body, true));
-  const ctx = await access.context(authUser);
-  const original = await findGoal(ctx, goalId);
-  access.requireManage(ctx, original);
-  return withPlanLock(ctx, String(original.planId), async (plan, session) => {
-    editablePlan(plan);
-    const goal = await findGoal(ctx, goalId, session);
-    access.requireManage(ctx, goal);
-    editableGoal(goal);
-    const [key] = await KeyResult.create([{ ...data, organizationId: ctx.organizationId, planId: plan._id, goalId: goal._id,
-      currentValue: data.startValue, createdBy: ctx.user._id }], { session });
-    return keyView(key);
-  });
+  return keyResultService().add(authUser, goalId, body);
 }
-
 async function updateKeyResult(authUser, id, body) {
-  const data = v.keyResultInput(body);
+  // This lookup discovers the owning Goal only; the new writer reauthorizes in its transaction.
   const ctx = await access.context(authUser);
-  const original = await findKey(ctx, id);
-  access.requireManage(ctx, original.goal);
-  return withPlanLock(ctx, String(original.key.planId), async (plan, session) => {
-    editablePlan(plan);
-    const { key, goal } = await findKey(ctx, id, session);
-    access.requireManage(ctx, goal);
-    editableGoal(goal);
-    const changingMetric = ['type', 'startValue', 'targetValue'].some((field) => Object.hasOwn(data, field));
-    if (key.checkInCount > 0 && changingMetric) v.fail('Metric definitions cannot change after the first check-in', 409);
-    const metric = v.validateMetric({ ...plain(key), ...data });
-    Object.assign(key, data, { startValue: metric.startValue, targetValue: metric.targetValue });
-    if (changingMetric) key.currentValue = metric.startValue;
-    await key.save({ session });
-    return keyView(key);
-  });
+  const { goal } = await findKey(ctx, id);
+  return keyResultService().edit(authUser, String(goal._id), id, body);
 }
 
+// Retained callers use the same Stage 10 writer. No value/note compatibility
+// conversion, implicit revision, manager grant or legacy measurement write.
 async function createCheckIn(authUser, id, body) {
-  const data = v.bodyFields(body, ['value', 'note'], ['value']);
-  v.number(data.value, 'value');
-  data.note = data.note === undefined ? '' : v.text(data.note, 'note', 2000, true);
+  if (body && typeof body === 'object' && Object.hasOwn(body, 'value')) {
+    v.fail('Legacy check-in writes are disabled; use the versioned Stage 10 contract', 409);
+  }
+  require('./check-in.validation').parse(body);
   const ctx = await access.context(authUser);
-  const original = await findKey(ctx, id);
-  access.requireManage(ctx, original.goal);
-  return withPlanLock(ctx, String(original.key.planId), async (plan, session) => {
-    if (plan.status !== 'active') v.fail('Check-ins require an active goal plan', 409);
-    const { key, goal } = await findKey(ctx, id, session);
-    access.requireManage(ctx, goal);
-    if (goal.status !== 'active') v.fail('Check-ins require an active goal', 409);
-    if (key.type === 'milestone' && ![0, 1].includes(data.value)) v.fail('Milestone value must be 0 or 1');
-    const [checkIn] = await GoalCheckIn.create([{ ...data, organizationId: ctx.organizationId, planId: plan._id,
-      goalId: goal._id, keyResultId: key._id, previousValue: key.currentValue,
-      sequence: key.checkInCount + 1, updatedBy: ctx.user._id }], { session });
-    key.currentValue = data.value;
-    key.checkInCount += 1;
-    await key.save({ session });
-    const results = await KeyResult.find(scoped(ctx, { goalId: goal._id })).session(session).lean();
-    return { checkIn, keyResult: keyView(key), goalProgress: v.goalProgress(results) };
-  });
+  const { goal } = await findKey(ctx, id);
+  const { createCheckInService } = require('./check-in.service');
+  const { createCheckInRepository } = require('./check-in.repository');
+  return createCheckInService({ repository: createCheckInRepository() }).submit(authUser, String(goal._id), id, body);
 }
-
-async function listCheckIns(authUser, id, query = {}) {
-  const { page, limit } = v.pagination(query);
-  const ctx = await access.context(authUser);
-  const { key } = await findKey(ctx, id);
-  const filter = scoped(ctx, { keyResultId: key._id });
-  const [checkIns, total] = await Promise.all([
-    GoalCheckIn.find(filter).sort({ sequence: -1 }).skip((page - 1) * limit).limit(limit).lean(),
-    GoalCheckIn.countDocuments(filter),
-  ]);
-  return { checkIns, pagination: pageInfo(page, limit, total) };
+async function listCheckIns() {
+  v.fail('Use the authorized Stage 10 check-in workspace; legacy private history retrieval is disabled', 409);
 }
 
 module.exports = { createPlan, listPlans, getPlan, updatePlan, createGoal, listGoals, getGoal, children, updateGoal,

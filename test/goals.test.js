@@ -1,3 +1,4 @@
+require('node:test').beforeEach(t => require('./fixtures/history-test-context').mockHistory(t));
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const mongoose = require('mongoose');
@@ -52,6 +53,8 @@ function fixture(t, role = 'hr') {
   t.mock.method(Team, 'findOne', () => query({ _id: teamId, organizationId: orgId, teamLeadEmployeeId: employeeId }));
   t.mock.method(Department, 'find', () => query([]));
   t.mock.method(GoalPlan, 'findOne', () => query(plan));
+  t.mock.method(Goal,'exists',()=>query(null));
+  t.mock.method(require('../src/modules/goals/models/completion-records').CompletionRequest,'aggregate',()=>query([]));
   t.mock.method(Goal, 'findOne', () => query(goal));
   t.mock.method(KeyResult, 'findOne', () => query(key));
   t.mock.method(KeyResult, 'find', () => query([key]));
@@ -204,86 +207,52 @@ test('cascading enforces plan and team boundaries and immutable parent links', a
   await assert.rejects(service.updateGoal(auth, goalId, { ownerEmployeeId: otherId }), { statusCode: 400 });
 });
 
-test('key results support numeric and milestone targets and reject metric changes after progress', async (t) => {
+test('legacy KR entry points reject unversioned/partial definitions rather than bypass Stage 06', async (t) => {
   const f = fixture(t);
-  t.mock.method(KeyResult, 'create', async ([data], options) => {
-    assert.equal(options.session, f.session);
-    return [data];
-  });
-  const result = await service.createKeyResult(auth, goalId, { title: 'Response hours', type: 'decrease', startValue: 48, targetValue: 24 });
-  assert.equal(result.currentValue, 48);
-  assert.equal(result.progress, 0);
-  const milestone = await service.createKeyResult(auth, goalId, { title: 'Complete training', type: 'milestone' });
-  assert.equal(milestone.targetValue, 1);
-  await service.updateKeyResult(auth, keyId, { startValue: 10, targetValue: 110 });
-  assert.equal(f.key.currentValue, 10);
-  f.key.checkInCount = 1;
-  await assert.rejects(service.updateKeyResult(auth, keyId, { targetValue: 200 }), { statusCode: 409 });
-  await service.updateKeyResult(auth, keyId, { title: 'Resolved tickets' });
-  assert.equal(f.key.title, 'Resolved tickets');
-  await assert.rejects(service.updateKeyResult(auth, keyId, { currentValue: 100 }), { statusCode: 400 });
+  const created = t.mock.method(KeyResult, 'create', async () => assert.fail('No unguarded KR insert'));
+  for (const body of [{ title: 'Old', type: 'increase', startValue: 0, targetValue: 100 },
+    { title: 'Milestone', type: 'milestone' }, { currentValue: 100 }]) {
+    await assert.rejects(service.createKeyResult(auth, goalId, body), { statusCode: 400 });
+  }
+  for (const body of [{ title: 'Renamed after measurement' }, { target: 20 }, { currentValue: 100 }]) {
+    await assert.rejects(service.updateKeyResult(auth, keyId, body), { statusCode: 400 });
+  }
+  f.goal.creationMode = 'propose'; f.goal.version = 1; f.goal.approval = 'not_submitted';
+  await assert.rejects(service.updateGoal(auth, goalId, { status: 'active' }), { statusCode: 409 });
+  await assert.rejects(service.updateGoal(auth, goalId, { title: 'Bypass' }), { statusCode: 409 });
+  f.plan.status = 'active'; f.goal.status = 'active';
+  await assert.rejects(service.createCheckIn(auth, keyId, { value: 1 }), { statusCode: 409 });
+  assert.equal(created.mock.callCount(), 0);
 });
 
-test('check-ins atomically save current value, author, previous value and ordered history', async (t) => {
-  const f = fixture(t);
-  f.plan.status = 'active';
-  f.goal.status = 'active';
-  const records = [];
-  t.mock.method(GoalCheckIn, 'create', async ([data], options) => {
-    assert.equal(options.session, f.session);
-    records.push(data);
-    return [data];
-  });
-  let result = await service.createCheckIn(auth, keyId, { value: 50, note: ' First update ' });
-  assert.equal(result.keyResult.progress, 50);
-  assert.equal(result.goalProgress, 50);
-  assert.equal(records[0].previousValue, 0);
-  assert.equal(records[0].sequence, 1);
-  assert.equal(records[0].updatedBy, userId);
-  assert.equal(records[0].note, 'First update');
-  result = await service.createCheckIn(auth, keyId, { value: 25 });
-  assert.equal(result.keyResult.progress, 25, 'Corrections may lower current progress');
-  assert.equal(records[1].previousValue, 50);
-  assert.equal(records[1].sequence, 2);
-  assert.equal(f.key.checkInCount, 2);
-  assert.equal(f.transaction.mock.callCount(), 2);
-  assert.equal(f.lock.mock.callCount(), 2);
+test('retained check-in service rejects unversioned legacy writes without persisting', async (t) => {
+  const f = fixture(t); f.plan.status = 'active'; f.goal.status = 'active';
+  const create = t.mock.method(GoalCheckIn, 'create', async () => { throw Error('Legacy bypass'); });
+  for (const body of [{ value: 50, note: 'Old payload' }, { value: 1 }, { value: '1' }, { value: .5 }, { actual: 1 }])
+    await assert.rejects(service.createCheckIn(auth, keyId, body), { statusCode: Object.hasOwn(body, 'value') ? 409 : 400 });
+  assert.equal(create.mock.callCount(), 0);
+  assert.equal(f.transaction.mock.callCount(), 0);
 });
 
-test('check-ins require an active plan and goal, and validate milestone values', async (t) => {
-  const f = fixture(t);
-  const create = t.mock.method(GoalCheckIn, 'create', async ([data]) => [data]);
-  await assert.rejects(service.createCheckIn(auth, keyId, { value: 10 }), { statusCode: 409 });
-  f.plan.status = 'active';
-  await assert.rejects(service.createCheckIn(auth, keyId, { value: 10 }), { statusCode: 409 });
-  f.goal.status = 'active';
-  f.key.type = 'milestone'; f.key.targetValue = 1;
-  await assert.rejects(service.createCheckIn(auth, keyId, { value: 0.5 }), { statusCode: 400 });
-  await assert.rejects(service.createCheckIn(auth, keyId, { value: '1' }), { statusCode: 400 });
-  await service.createCheckIn(auth, keyId, { value: 1 });
-  assert.equal(create.mock.callCount(), 1);
-  f.plan.status = 'closed';
-  await assert.rejects(service.createCheckIn(auth, keyId, { value: 0 }), { statusCode: 409 });
-  await assert.rejects(service.updateGoal(auth, goalId, { title: 'Changed' }), { statusCode: 409 });
-  await assert.rejects(service.createKeyResult(auth, goalId, { title: 'Extra', type: 'milestone' }), { statusCode: 409 });
-});
-
-test('goal completion requires actual achievement; completed goals lock and managers can reopen', async (t) => {
+test('historical completion remains locked and legacy activation/reopening requires approval', async (t) => {
   const f = fixture(t);
   await assert.rejects(service.updateGoal(auth, goalId, { status: 'active' }), { statusCode: 409 });
   f.plan.status = 'active';
-  await service.updateGoal(auth, goalId, { status: 'active' });
+  await assert.rejects(service.updateGoal(auth, goalId, { status: 'active' }), { statusCode: 409 });
+  f.goal.status = 'active'; // Existing historical active fixture; no activation bypass.
   await assert.rejects(service.updateGoal(auth, goalId, { status: 'completed' }), { statusCode: 409 });
   f.key.currentValue = 99.9999;
   await assert.rejects(service.updateGoal(auth, goalId, { status: 'completed' }), { statusCode: 409 });
   f.key.currentValue = 100;
-  await service.updateGoal(auth, goalId, { status: 'completed' });
+  await assert.rejects(service.updateGoal(auth, goalId, { status: 'completed' }), { statusCode: 409 });
+  f.goal.status='completed'; // Explicit historical fixture; no independent completion is inferred.
   await assert.rejects(service.updateGoal(auth, goalId, { title: 'Changed' }), { statusCode: 409 });
-  await assert.rejects(service.updateKeyResult(auth, keyId, { title: 'Changed' }), { statusCode: 409 });
+  await assert.rejects(service.updateKeyResult(auth, keyId, { title: 'Changed' }), { statusCode: 400 });
   f.user.role = 'employee';
-  await assert.rejects(service.updateGoal(auth, goalId, { status: 'active' }), { statusCode: 403 });
+  await assert.rejects(service.updateGoal(auth, goalId, { status: 'active' }), { statusCode: 409 });
   f.user.role = 'hr';
-  await service.updateGoal(auth, goalId, { status: 'active' });
+  await assert.rejects(service.updateGoal(auth, goalId, { status: 'active' }), { statusCode: 409 });
+  f.goal.status = 'active';
   assert.equal(f.goal.status, 'active');
   t.mock.method(KeyResult, 'find', () => query([]));
   await assert.rejects(service.updateGoal(auth, goalId, { status: 'completed' }), { statusCode: 409 });
@@ -311,22 +280,14 @@ test('goal listing combines visibility with user filters and derives progress an
   assert.equal(filter.parentGoalId, goalId);
 });
 
-test('check-in history is paginated and goes through goal visibility checks', async (t) => {
+test('retained private-history read cannot bypass the authorized Stage 10 workspace', async (t) => {
   fixture(t, 'employee');
-  const record = { keyResultId: keyId, sequence: 1, value: 50 };
-  t.mock.method(GoalCheckIn, 'find', (filter) => {
-    assert.equal(filter.organizationId, orgId);
-    assert.equal(filter.keyResultId, keyId);
-    return query([record]);
-  });
-  t.mock.method(GoalCheckIn, 'countDocuments', async () => 1);
-  assert.equal((await service.listCheckIns(auth, keyId)).checkIns[0].value, 50);
-  t.mock.method(Goal, 'findOne', () => query(null));
-  await assert.rejects(service.listCheckIns(auth, keyId), { statusCode: 404 });
-  await assert.rejects(service.createCheckIn(auth, keyId, { value: 1 }), { statusCode: 404 });
+  const read = t.mock.method(GoalCheckIn, 'find', () => { throw Error('Legacy private history read'); });
+  await assert.rejects(service.listCheckIns(auth, keyId), { statusCode: 409 });
+  assert.equal(read.mock.callCount(), 0);
 });
 
-test('Goals HTTP API authenticates every route and supports the full plan-to-check-in flow', async (t) => {
+test('legacy HTTP preserves authentication/history and rejects unversioned definitions', async (t) => {
   // Retained foundation regression: mount it only in this isolated test harness.
   // Production deliberately mounts the restarted router, without later workflows.
   const legacyApp = require('express')();
@@ -362,17 +323,17 @@ test('Goals HTTP API authenticates every route and supports the full plan-to-che
   assert.equal((await request('POST', '/goal-plans', { name: 'Q1', startDate: '2027-01-01', endDate: '2027-03-31' })).status, 201);
   assert.equal((await request('PATCH', `/goal-plans/${planId}`, { status: 'active' })).status, 200);
   assert.equal((await request('POST', '/goals', { title: 'Support', planId, level: 'individual', ownerEmployeeId: employeeId })).status, 201);
-  assert.equal((await request('POST', `/goals/${goalId}/key-results`, { title: 'Tickets', type: 'increase', startValue: 0, targetValue: 100 })).status, 201);
-  assert.equal((await request('PATCH', `/goals/${goalId}`, { status: 'active' })).status, 200);
+  assert.equal((await request('POST', `/goals/${goalId}/key-results`, { title: 'Tickets', type: 'increase', startValue: 0, targetValue: 100 })).status, 400);
+  assert.equal((await request('PATCH', `/goals/${goalId}`, { status: 'active' })).status, 409);
+  f.goal.status = 'active'; // Historical active fixture used to retain old history coverage.
   const response = await request('POST', `/key-results/${keyId}/check-ins`, { value: 50, note: 'Halfway' });
-  assert.equal(response.status, 201);
+  assert.equal(response.status, 409);
   const data = await response.json();
-  assert.equal(data.success, true);
-  assert.equal(data.keyResult.progress, 50);
-  assert.equal(data.checkIn.updatedBy, userId);
-  for (const [method, path] of routes.filter(([method]) => method === 'GET')) {
+  assert.equal(data.success, false);
+  for (const [method, path] of routes.filter(([method, route]) => method === 'GET' && !route.endsWith('/check-ins'))) {
     assert.equal((await request(method, path)).status, 200, path);
   }
+  assert.equal((await request('GET', '/key-results/' + keyId + '/check-ins')).status, 409);
   assert.equal((await request('GET', '/goals/bad')).status, 400);
   assert.equal((await request('GET', '/unknown', undefined, false)).status, 404);
   f.user.role = 'employee';

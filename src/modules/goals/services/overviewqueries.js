@@ -3,7 +3,7 @@ const GoalPlan = require('../models/goalplan');
 const Goal = require('../models/goal');
 const KeyResult = require('../models/keyresult');
 const access = require('./access');
-const { fail, goalProgress } = require('./validation');
+const { fail, reportedGoalProgress } = require('./validation');
 const { resolveActor, authorizedGoalStages, canCreatePlan, initialApprovalExpression, creationCapabilities } = require('./readaccess');
 
 async function readAuthorizedSnapshot(actor, planId) {
@@ -15,7 +15,7 @@ async function readAuthorizedSnapshot(actor, planId) {
     ...authorizedGoalStages(actor, planId === null ? { $in: plans.map((plan) => plan._id) } : new mongoose.Types.ObjectId(planId)),
     { $set: { approval: initialApprovalExpression() } },
     { $sort: { createdAt: -1, _id: -1 } },
-    { $project: { planId: 1, title: 1, ownerEmployeeId: 1, level: 1, status: 1, owner: 1, approval: 1 } },
+    { $project: { planId: 1, title: 1, ownerEmployeeId: 1, level: 1, status: 1, owner: 1, approval: 1, organizationId: 1, version: 1, checkInRevision: 1, aggregationConfig: 1, aggregationMode: 1, verificationIncomplete: 1, verifiedProgress: 1, verificationStatus: 1 } },
   ]);
   // Only preview rows need progress. Totals above still use the complete authorized population.
   const preview = goals.slice(0, 6);
@@ -28,6 +28,7 @@ async function readAuthorizedSnapshot(actor, planId) {
     if (!byGoal.has(key)) byGoal.set(key, []);
     byGoal.get(key).push(result);
   }
+  const verified = await require('./measurement-context').loadSummaries(goals);
   const previewIds = new Set(preview.map((goal) => String(goal._id)));
   return {
     complete: true,
@@ -37,8 +38,9 @@ async function readAuthorizedSnapshot(actor, planId) {
     goals: goals.map((goal) => ({ id: String(goal._id), planId: String(goal.planId), title: goal.title,
       ownerId: String(goal.ownerEmployeeId), ownerName: `${goal.owner.firstName} ${goal.owner.lastName}`.trim(),
       scope: goal.level, status: goal.status, approval: goal.approval,
-      reportedProgress: previewIds.has(String(goal._id)) ? goalProgress(byGoal.get(`${goal.planId}:${goal._id}`) || []) : null,
-      verifiedProgress: null, canViewDetails: false })),
+      reportedProgress: goal.aggregationConfig && goal.status !== 'draft' || goal.aggregationMode && goal.aggregationMode !== 'own_key_results' ? verified.get(String(goal._id))?.reportedProgress ?? null : previewIds.has(String(goal._id)) ? reportedGoalProgress(byGoal.get(`${goal.planId}:${goal._id}`) || []) : null,
+      verifiedProgress: verified.get(String(goal._id))?.verifiedProgress ?? null,
+      ...(verified.has(String(goal._id)) ? { verificationStatus: verified.get(String(goal._id)).verificationStatus, ...(typeof verified.get(String(goal._id)).verificationIncomplete === 'boolean' ? {verificationIncomplete:verified.get(String(goal._id)).verificationIncomplete} : {}) } : {}), canViewDetails: false })),
     countPlanId: planId,
     pendingDecisions: { approvals: null, verification: null, completion: null },
     access: { createPlan: canCreatePlan(actor), createGoal: creationCapabilities(actor).assign,

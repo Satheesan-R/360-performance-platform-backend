@@ -194,4 +194,4 @@ function creationOptions(snapshot, q) {
       .map((g) => ({ id: id(g._id), label: g.title, scope: g.level })) : [],
     self: { id: id(ctx.employee._id), label: name(ctx.employee) }, access };
 }
-module.exports = { creationCapabilities, authorizeSelection, creationOptions, name };
+module.exports = { creationCapabilities, authorizeSelection, creationOptions, name, view, visible, activeOwner, membership, canAssign, validChain };

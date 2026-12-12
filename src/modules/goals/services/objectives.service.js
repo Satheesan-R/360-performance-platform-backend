@@ -51,6 +51,7 @@ function project(row, planTitles) {
     ownerName: typeof row.ownerName === 'string' ? row.ownerName : null, status: row.status,
     approval: approvals.includes(row.approval) ? row.approval : null,
     reportedProgress: progress(row.reportedProgress), verifiedProgress: progress(row.verifiedProgress),
+    ...(row.verificationStatus ? { verificationStatus: row.verificationStatus, ...(typeof row.verificationIncomplete === 'boolean' ? {verificationIncomplete:row.verificationIncomplete} : {}) } : {}),
     canViewDetails: row.canViewDetails === true };
 }
 

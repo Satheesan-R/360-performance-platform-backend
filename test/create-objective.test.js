@@ -1,3 +1,4 @@
+require('node:test').beforeEach(t => require('./fixtures/history-test-context').mockHistory(t));
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const mongoose = require('mongoose');
@@ -54,7 +55,7 @@ for (const [scope, fields] of [['organization', { ownerId: hr }], ['department',
     assert.equal(row.reportedProgress, 0);
     assert.equal(row.verifiedProgress, null);
     assert.equal(row.version, 1);
-    assert.equal(row.canViewDetails, false);
+    assert.equal(row.canViewDetails, true);
     assert.equal(f.writes[0].createdByUserId, f.s.userId);
     assert.equal(f.writes[0].createdByEmployeeId, hr);
     assert.equal(f.writes[0].organizationId, org);
@@ -175,7 +176,7 @@ test('mapper excludes arbitrary fields and legacy hydration does not invent Stag
   const mapped = mapDraftToSchema({ ...input, organizationId: org, createdByUserId: id(110),
     createdByEmployeeId: hr, creationMode: 'assign', status: 'active', secret: 'private' });
   assert.equal(mapped.level, 'individual'); assert.equal(mapped.ownerEmployeeId, owner);
-  assert.equal(mapped.status, 'draft'); assert.equal(mapped.secret, undefined);
+  assert.equal(mapped.status, 'draft'); assert.equal(mapped.checkInRevision, 0); assert.equal(mapped.secret, undefined);
   const legacy = Goal.hydrate({ _id: id(99), organizationId: org, planId: plan, level: 'individual', ownerEmployeeId: owner, createdBy: id(110), title: 'Legacy' });
   for (const key of ['approval', 'version', 'aggregationMode', 'reportedProgress', 'verifiedProgress', 'creationMode']) assert.equal(legacy[key], undefined);
 });
@@ -230,3 +231,5 @@ test('controller preserves envelope/errors and routes require authentication', a
   assert.deepEqual(calls.map((row) => row[0]), ['/objectives/creation-options', '/objectives']);
   assert.ok(calls.every((row) => row[1] === auth));
 });
+
+test('new draft persistence explicitly initializes completion workflow metadata',()=>{const {mapDraftToSchema}=require('../src/modules/goals/services/create-objective.repository');const raw=mapDraftToSchema({});assert.equal(raw.completionRevision,0);assert.equal(raw.currentCompletionRequestId,null);assert.equal(raw.confirmedCompletionId,null);assert.equal(raw.completedAt,null);});

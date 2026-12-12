@@ -3,7 +3,7 @@ const GoalModel = require('../models/goal');
 const GoalPlanModel = require('../models/goalplan');
 const KeyResultModel = require('../models/keyresult');
 const readAccess = require('./readaccess');
-const { fail, goalProgress } = require('./validation');
+const { fail, reportedGoalProgress } = require('./validation');
 
 const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -44,7 +44,7 @@ function createObjectivesRepository({ Goal = GoalModel, GoalPlan = GoalPlanModel
           summary: [{ $group: { _id: '$status', count: { $sum: 1 } } }],
           objectives: [{ $match: matched }, { $sort: { title: 1, _id: 1 } },
             { $skip: (query.page - 1) * query.limit }, { $limit: query.limit },
-            { $project: { title: 1, description: 1, planId: 1, level: 1, ownerName: 1, status: 1, approval: 1 } }],
+            { $project: { title: 1, description: 1, planId: 1, level: 1, ownerName: 1, status: 1, approval: 1, organizationId: 1, ownerEmployeeId: 1, version: 1, checkInRevision: 1, aggregationConfig: 1, aggregationMode: 1, verificationIncomplete: 1, verifiedProgress: 1, verificationStatus: 1 } }],
           total: [{ $match: matched }, { $count: 'count' }],
         } },
       ]).collation({ locale: 'simple' });
@@ -65,12 +65,14 @@ function createObjectivesRepository({ Goal = GoalModel, GoalPlan = GoalPlanModel
         if (!byGoal.has(id)) byGoal.set(id, []);
         byGoal.get(id).push(key);
       }
+      const verified = await require('./measurement-context').loadSummaries(rows);
       return { plans: plans.map((plan) => ({ id: String(plan._id), title: plan.name })), summary,
         total: result.total[0]?.count ?? 0,
         objectives: rows.map((goal) => ({ id: String(goal._id), title: goal.title, description: goal.description,
           planId: String(goal.planId), scope: goal.level, ownerName: goal.ownerName, status: goal.status,
-          approval: goal.approval, reportedProgress: goalProgress(byGoal.get(`${goal.planId}:${goal._id}`) || []),
-          verifiedProgress: null, canViewDetails: false })),
+          approval: goal.approval, reportedProgress: goal.aggregationConfig && goal.status !== 'draft' || goal.aggregationMode && goal.aggregationMode !== 'own_key_results' ? verified.get(String(goal._id))?.reportedProgress ?? null : reportedGoalProgress(byGoal.get(`${goal.planId}:${goal._id}`) || []),
+          verifiedProgress: verified.get(String(goal._id))?.verifiedProgress ?? null,
+          ...(verified.has(String(goal._id)) ? { verificationStatus: verified.get(String(goal._id)).verificationStatus, ...(typeof verified.get(String(goal._id)).verificationIncomplete === 'boolean' ? {verificationIncomplete:verified.get(String(goal._id)).verificationIncomplete} : {}) } : {}), canViewDetails: true })),
         access: readAccess.creationCapabilities(actor),
       };
     },

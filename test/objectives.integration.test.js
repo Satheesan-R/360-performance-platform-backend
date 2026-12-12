@@ -216,7 +216,7 @@ test('Objective listing with actual JWT, HTTP and MongoDB', {
     assert.equal(data.objectives.find((row) => row.id === String(zeroMetric._id)).reportedProgress, 0);
     assert.equal(data.objectives.find((row) => row.id === String(invalidMetric._id)).reportedProgress, null);
     assert.equal(data.objectives.find((row) => row.id === String(imitation._id)).reportedProgress, 0);
-    assert.ok(data.objectives.every((g) => g.approval === null && g.verifiedProgress === null && !g.canViewDetails));
+    assert.ok(data.objectives.every((g) => g.approval === null && g.verifiedProgress === null && g.canViewDetails));
     for (const approval of ['not_submitted', 'pending', 'approved', 'changes_requested', 'rejected']) {
       const filtered = (await request(own, `?approval=${approval}`)).body.data;
       assert.deepEqual(filtered.objectives, []);
@@ -256,7 +256,7 @@ test('Objective listing with actual JWT, HTTP and MongoDB', {
     assert.equal((await request(hr, '', '/plans')).body.data.access.createPlan, true);
     assert.equal((await request(own, '', '/plans')).body.data.access.createPlan, false);
     assert.equal((await request(hr, '', '/objectives', 'POST')).response.status, 400, 'Missing creation body cannot write');
-    for (const [path, method] of [['/objectives', 'PATCH'], [`/objectives/${ownGoals[0]._id}`, 'GET'],
+    for (const [path, method] of [['/objectives', 'PATCH'],
       [`/objectives/${ownGoals[0]._id}/approve`, 'POST']]) assert.equal((await request(hr, '', path, method)).response.status, 404);
     for (const [Model, docs] of before) assert.deepEqual(await Model.collection.find().sort({ _id: 1 }).toArray(), docs);
   });

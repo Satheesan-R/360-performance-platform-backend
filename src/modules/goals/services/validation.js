@@ -85,6 +85,14 @@ function validateMetric(data) {
   return data;
 }
 
+// Unrounded authoritative calculations; legacy display helpers retain their rounding.
+function measurementProgress(result) {
+  if (result.type === 'milestone') return result.currentValue === 1 ? 100 : 0;
+  return Math.max(0, Math.min(100, (result.currentValue - result.startValue) / (result.targetValue - result.startValue) * 100));
+}
+function reportedGoalProgress(results) {
+  return results.length ? results.reduce((sum, key) => sum + measurementProgress(key), 0) / results.length : 0;
+}
 function progress(result) {
   if (result.type === 'milestone') return result.currentValue === 1 ? 100 : 0;
   const raw = ((result.currentValue - result.startValue) / (result.targetValue - result.startValue)) * 100;
@@ -101,4 +109,4 @@ function achieved(result) {
   return result.type === 'increase' ? result.currentValue >= result.targetValue : result.currentValue <= result.targetValue;
 }
 
-module.exports = { fail, objectId, pagination, bodyFields, text, choice, number, planInput, goalInput, keyResultInput, validateMetric, progress, goalProgress, achieved };
+module.exports = { measurementProgress, reportedGoalProgress, fail, objectId, pagination, bodyFields, text, choice, number, planInput, goalInput, keyResultInput, validateMetric, progress, goalProgress, achieved };

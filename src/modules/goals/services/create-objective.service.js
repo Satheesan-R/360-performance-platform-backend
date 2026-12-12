@@ -30,7 +30,7 @@ function createObjectiveService({ repository }) {
           planTitle: plan.name, scope: draft.scope, ownerId: draft.ownerId, ownerName: name(selected.owner),
           departmentId: draft.departmentId, teamId: draft.teamId, parentId: draft.parentId,
           standaloneReason: draft.standaloneReason, status: draft.status, approval: draft.approval,
-          aggregationMode: draft.aggregationMode, reportedProgress: 0, verifiedProgress: null, version: 1, canViewDetails: false };
+          aggregationMode: draft.aggregationMode, reportedProgress: 0, verifiedProgress: null, version: 1, canViewDetails: true };
       });
     },
   };

@@ -24,6 +24,7 @@ test('Stage 05 actual JWT/HTTP persistence, authorization and replica-set write 
     assert.notEqual(uri, process.env[key], 'Each suite requires its own dedicated database');
   }
   await mongoose.connect(uri, { autoIndex: false, serverSelectionTimeoutMS: 5000 });
+  await require('./fixtures/history-test-context').install(t);
   const topology = await mongoose.connection.db.admin().command({ hello: 1 });
   assert.ok(topology.setName || topology.msg === 'isdbgrid', 'Stage 05 requires real transaction support');
   const created = new Map(); let server;
@@ -114,9 +115,10 @@ test('Stage 05 actual JWT/HTTP persistence, authorization and replica-set write 
       const row = result.body.data;
       const stored = await Goal.collection.findOne({ _id: new mongoose.Types.ObjectId(row.id) });
       assert.equal(stored.title, 'Build API'); assert.equal(stored.status, 'draft');
-      assert.equal(stored.approval, 'not_submitted'); assert.equal(stored.version, 1);
+      assert.equal(stored.completionRevision,0);assert.equal(stored.currentCompletionRequestId,null);assert.equal(stored.confirmedCompletionId,null);assert.equal(stored.completedAt,null);
+      assert.equal(stored.approval, 'not_submitted'); assert.equal(stored.checkInRevision, 0); assert.equal(stored.version, 1);
       assert.equal(stored.aggregationMode, 'own_key_results'); assert.equal(stored.reportedProgress, 0);
-      assert.equal(stored.verifiedProgress, null); assert.equal(row.canViewDetails, false);
+      assert.equal(stored.verifiedProgress, null); assert.equal(row.canViewDetails, true);
       assert.equal(String(stored.createdBy), String(actor.user._id));
       assert.equal(String(stored.createdByEmployeeId), String(actor.employee._id));
       assert.notEqual(String(stored.ownerEmployeeId), String(owner.user._id));
@@ -288,10 +290,14 @@ test('Stage 05 actual JWT/HTTP persistence, authorization and replica-set write 
     await assert.rejects(buildService(loader, insertModel).create({ id: String(hr.user._id) }, body), /Forced failure/);
     for (const [Model, rows] of before) assert.deepEqual(await Model.collection.find().sort({ _id: 1 }).toArray(), rows);
   });
-  await t.test('Stage 05 exposes no updates, approval, activation, KR or aggregation workflow', async () => {
-    for (const [path, method] of [[`/objectives/${proposal.id}`, 'PATCH'], [`/objectives/${proposal.id}`, 'GET'],
-      [`/objectives/${proposal.id}/approve`, 'POST'], [`/objectives/${proposal.id}/activate`, 'POST'],
-      [`/objectives/${proposal.id}/key-results`, 'POST']]) assert.equal((await request(hr, path, {}, method)).status, 404);
+  await t.test('authorized details remain available; Stage 09 activation validates versions and legacy approval aliases stay absent', async () => {
+    assert.equal((await request(owner, `/objectives/${proposal.id}`)).status, 200);
+    for (const [path, method] of [[`/objectives/${proposal.id}`, 'PATCH'],
+      [`/objectives/${proposal.id}/approve`, 'POST']]) {
+      assert.equal((await request(hr, path, {}, method)).status, 404);
+    }
+    assert.equal((await request(owner, `/objectives/${proposal.id}/activate`, {})).status, 400);
+    assert.equal((await request(owner, `/objectives/${proposal.id}/key-results`, {})).status, 400);
     for (const collection of ['keyResults', 'goalCheckIns']) assert.equal(await mongoose.connection.db.collection(collection).countDocuments(), 0);
   });
 });

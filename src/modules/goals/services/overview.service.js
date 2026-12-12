@@ -47,10 +47,11 @@ function buildOverview({ employeeId, planId = null, snapshot, limit = 6 }) {
     return { id: goal.id, planId: goal.planId, title: goal.title, ownerName: goal.ownerName, ownerId: goal.ownerId,
       scope: goal.scope, status: goal.status, approval: approvals.has(goal.approval) ? goal.approval : null,
       reportedProgress: percentage(goal.reportedProgress), verifiedProgress: percentage(goal.verifiedProgress),
+      ...(goal.verificationStatus ? { verificationStatus: goal.verificationStatus, ...(typeof goal.verificationIncomplete === 'boolean' ? {verificationIncomplete:goal.verificationIncomplete} : {}) } : {}),
       canViewDetails: goal.canViewDetails === true };
   });
   const visible = all.filter((goal) => planId === null || goal.planId === planId);
-  const measured = visible.map((goal) => goal.verifiedProgress).filter((value) => value !== null);
+  const measured = visible.filter(goal => goal.verificationStatus !== 'unverified').map((goal) => goal.verifiedProgress).filter((value) => value !== null);
   if (snapshot.countPlanId !== planId) throw new OverviewError(500, 'Pending count context mismatch');
   const pendingDecisions = Object.fromEntries(decisionKeys.map((key) => [key, count(snapshot.pendingDecisions?.[key])]));
   const access = {

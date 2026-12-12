@@ -39,8 +39,12 @@ function mapDraftToSchema(draft) {
     level: draft.scope, ownerEmployeeId: draft.ownerId, departmentId: draft.departmentId, teamId: draft.teamId,
     parentGoalId: draft.parentId, standaloneReason: draft.standaloneReason, createdBy: draft.createdByUserId,
     createdByEmployeeId: draft.createdByEmployeeId, creationMode: draft.creationMode,
+    historySequence:0,historyCoverage:'complete',historyInitializedAt:new Date(),
     status: 'draft', approval: 'not_submitted', aggregationMode: 'own_key_results',
-    reportedProgress: 0, verifiedProgress: null, version: 1 };
+    aggregationConfig: require('./aggregation-engine').ownConfig(), verificationIncomplete: true,
+    reportedProgress: 0, verifiedProgress: null, version: 1, approvalRevision: 0, checkInRevision: 0,
+    completionRevision:0,currentCompletionRequestId:null,confirmedCompletionId:null,completedAt:null,
+    currentSubmissionId: null, approvedSubmissionId: null, approvedVersion: null };
 }
 const loadAuthorizedContext = createContextLoader();
 const withAuthorizedWrite = createAuthorizedWrite({ models, loadAuthorizedContext });
