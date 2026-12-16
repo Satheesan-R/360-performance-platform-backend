@@ -12,6 +12,8 @@ const EmploymentType = require('../src/modules/organization/models/employmenttyp
 const User = require('../src/modules/auth/models/usermodel');
 const Employee = require('../src/modules/auth/models/employee');
 const Cycle = require('../src/modules/review-cycles/models/reviewcycle');
+const Response = require('../src/modules/review-cycles/models/reviewresponse');
+const { participantResult } = require('../src/modules/review-cycles/services/reviewresponses');
 const approvals = require('../src/modules/review-templates/services/templateapproval');
 const cycles = require('../src/modules/review-cycles/services/cycleservice');
 const service = require('../src/modules/review-templates/services/templateservice');
@@ -258,10 +260,12 @@ test('HR configuration targets department managers and validates selected depart
   assert.deepEqual(snapshot.configuration.departmentIds, [departmentId]);
 });
 
-test('HR template targeting rejects other workflow levels and malformed settings', () => {
-  assert.equal(parseTemplate({ targetRole: 'all_employees' }).targetRole, 'all_employees');
-  for (const targetRole of ['employee', 'tech_lead', 'hr', 'admin']) {
-    assert.throws(() => parseTemplate({ targetRole }), /supported template audience/);
+test('HR template targeting accepts review participants and rejects malformed settings', () => {
+  for (const targetRole of ['employee', 'tech_lead', 'department_manager']) {
+    assert.deepEqual(parseTemplate({ targetRole }), { targetRole });
+  }
+  for (const targetRole of ['hr', 'admin']) {
+    assert.throws(() => parseTemplate({ targetRole }), { statusCode: 400 });
   }
 
   for (const data of [
@@ -286,7 +290,7 @@ test('template activation rejects empty sections and incomplete frameworks', () 
   assert.throws(() => requireTemplateReady({ ...body(), sections: [{ title: 'Empty', allowComments: false }] }, framework()), { statusCode: 400 });
 });
 
-test('HR submits, admin approves and HR creates a snapshotted manager-only cycle', async (t) => {
+test('HR submits, admin approves and HR creates an editable manager-only draft cycle', async (t) => {
   const state = setup(t);
   await service.createTemplate({ ...body(), status: 'active' }, user);
   const request = {
@@ -310,9 +314,33 @@ test('HR submits, admin approves and HR creates a snapshotted manager-only cycle
   const created = await cycles.createCycle(request, user);
   assert.equal(created.targetRole, 'department_manager');
   assert.equal(created.status, 'draft');
-  assert.ok(created.templateSnapshotId);
-  assert.equal(created.templateVersion, state.template.__v);
+  assert.equal(created.templateSnapshotId, undefined);
+  assert.equal(state.snapshots.length, 0);
   assert.equal(create.mock.callCount(), 1);
+  let saved = { ...created, _id: kpi, __v: 0 };
+  t.mock.method(Cycle, 'findOne', () => ({ lean: async () => saved }));
+  const update = t.mock.method(Cycle, 'findOneAndUpdate', (filter, changes) => ({ lean: async () => {
+    if (filter.__v !== saved.__v || saved.status !== filter.status) return null;
+    saved = { ...saved, ...changes.$set, __v: saved.__v + 1 };
+    return saved;
+  } }));
+  const edited = await cycles.updateCycle(kpi, { name: 'Reopened draft', version: 0 }, user);
+  assert.equal(edited.name, 'Reopened draft');
+  assert.equal(edited.__v, 1);
+  assert.deepEqual(edited.employeeIds, [technical]);
+  assert.equal((await cycles.getCycle(kpi)).name, 'Reopened draft');
+  await assert.rejects(cycles.updateCycle(kpi, { name: 'Stale edit', version: 0 }, user), { statusCode: 409 });
+  for (const patch of [
+    { version: 1 }, { name: 'No version' }, { version: 1, status: 'published' },
+    { version: 1, employeeIds: [] }, { version: 1, employeeIds: [technical, technical] },
+    { version: 1, endDate: '2026-01-01' }, { version: 1, startDate: '2026-02-30' },
+    { version: 1, templateId: 'bad' },
+  ]) await assert.rejects(cycles.updateCycle(kpi, patch, user), { statusCode: 400 });
+  assert.equal(update.mock.callCount(), 1);
+  update.mock.mockImplementation(() => ({ lean: async () => null }));
+  await assert.rejects(cycles.updateCycle(kpi, { version: 1, name: 'Concurrent edit' }, user), { statusCode: 409 });
+  saved = { ...saved, status: 'published' };
+  await assert.rejects(cycles.updateCycle(kpi, { version: 1, name: 'Locked' }, user), { statusCode: 409 });
   accounts.mock.mockImplementation(async () => 0);
   await assert.rejects(cycles.createCycle(request, user), /active department_manager/);
 
@@ -320,7 +348,220 @@ test('HR submits, admin approves and HR creates a snapshotted manager-only cycle
   assert.equal(state.template.approvalStatus, 'not_submitted');
   assert.equal(state.template.approvedBy, null);
   await assert.rejects(cycles.createCycle(request, user), { statusCode: 409 });
-  assert.equal(state.snapshots[0].configuration.approvalStatus, 'approved');
+  assert.equal(state.snapshots.length, 0);
+});
+
+for (const targetRole of ['employee', 'tech_lead']) {
+  test('HR can create a draft cycle for an approved ' + targetRole + ' template', async (t) => {
+    setup(t);
+    await service.createTemplate({ ...body(), status: 'active', targetRole }, user);
+    await approvals.submit(id, user, {});
+    await approvals.decide(id, org, true, {});
+    t.mock.method(Employee, 'find', () => ({
+      select() { return this; },
+      lean: async () => [{ _id: technical, employmentTypeId: type, departmentId: null }],
+    }));
+    const accounts = t.mock.method(User, 'countDocuments', async (filter) => {
+      assert.equal(filter.role, targetRole);
+      assert.equal(filter.status, 'active');
+      return 1;
+    });
+    t.mock.method(Cycle, 'create', async (data) => data);
+    const request = {
+      name: 'Annual Review', templateId: id, employeeIds: [technical],
+      startDate: '2026-11-01', endDate: '2026-12-01',
+    };
+    assert.equal((await cycles.createCycle(request, user)).targetRole, targetRole);
+    accounts.mock.mockImplementation(async () => 0);
+    await assert.rejects(cycles.createCycle(request, user), { statusCode: 400 });
+  });
+}
+
+test('publishing freezes a validated draft and exposes only the assignee?s form', async (t) => {
+  const state = setup(t);
+  await service.createTemplate({ ...body(), status: 'active', targetRole: 'employee' }, user);
+  await approvals.submit(id, user, {});
+  await approvals.decide(id, org, true, {});
+  t.mock.method(Employee, 'find', () => ({
+    select() { return this; },
+    lean: async () => [{ _id: technical, employmentTypeId: type, departmentId: null, firstName: 'Assigned' }],
+  }));
+  t.mock.method(User, 'countDocuments', async () => 1);
+  t.mock.method(User, 'findOne', (filter) => ({
+    select() { return this; },
+    lean: async () => ({ employee: filter._id === user ? technical : behavioral }),
+  }));
+  const version = state.template.__v;
+  let saved = {
+    _id: kpi, organizationId: org, name: 'Annual', templateId: id,
+    employeeIds: [technical], departmentIds: [], reviewerAssignments: [],
+    startDate: '2026-11-01', endDate: '2026-12-01', status: 'draft', __v: 0,
+  };
+  t.mock.method(Cycle, 'findOne', (filter) => ({ lean: async () => {
+    const assigned = filter.reviewerAssignments?.$elemMatch;
+    const reviewer = assigned?.reviewerEmployeeId ?? filter['reviewerAssignments.reviewerEmployeeId'];
+    if (filter.status && (filter.status !== saved.status ||
+      !saved.reviewerAssignments.some((entry) => entry.reviewerEmployeeId === reviewer &&
+        (!assigned || entry.employeeId === assigned.employeeId)))) return null;
+    return copy(saved);
+  } }));
+  t.mock.method(Cycle, 'findOneAndUpdate', (filter, change) => ({ lean: async () => {
+    if (filter.__v !== saved.__v || filter.status !== saved.status) return null;
+    saved = { ...saved, ...change.$set, __v: saved.__v + 1 };
+    return saved;
+  } }));
+  await assert.rejects(cycles.getAssignedReview(kpi, user), { statusCode: 404 });
+  await assert.rejects(cycles.publishCycle(kpi, { version: 0 }, user), /at least one reviewer/);
+  saved.reviewerAssignments = [{ employeeId: technical, reviewerEmployeeId: technical, role: 'self' }];
+  const published = await cycles.publishCycle(kpi, { version: 0 }, user);
+  assert.equal(published.status, 'published');
+  assert.equal(published.templateVersion, version);
+  assert.equal(state.snapshots.length, 1);
+  await assert.rejects(cycles.publishCycle(kpi, { version: 0 }, user), { statusCode: 409 });
+  await service.updateTemplate(id, { name: 'Changed template' });
+  const review = await cycles.getAssignedReview(kpi, user);
+  assert.notEqual(review.templateName, 'Changed template');
+  assert.deepEqual(review.assignments, [{ employeeId: technical, role: 'self', participantName: 'Assigned' }]);
+  assert.ok(review.sections.length);
+  await assert.rejects(cycles.getAssignedReview(kpi, org), { statusCode: 404 });
+
+  let response = null;
+  t.mock.method(Response, 'findOne', () => ({ select() { return this; }, lean: async () => response }));
+  t.mock.method(Response, 'create', async (value) => {
+    if (response) throw Object.assign(new Error('duplicate'), { code: 11000 });
+    assert.equal(value.reviewerEmployeeId, technical);
+    response = { ...value, version: 0 };
+    return response;
+  });
+  t.mock.method(Response, 'findOneAndUpdate', (filter, change) => ({ lean: async () => {
+    if (response.version !== filter.version || response.submittedAt) return null;
+    response = { ...response, ...change.$set, version: response.version + 1 };
+    return response;
+  } }));
+  t.mock.method(Response, 'find', () => ({ lean: async () => response?.submittedAt ? [response] : [] }));
+  assert.equal((await cycles.getReviewResponse(kpi, technical, user)).version, null);
+  const draft = { version: null, submit: false, sections: [] };
+  assert.equal((await cycles.saveReviewResponse(kpi, technical, user, draft)).version, 0);
+  await assert.rejects(cycles.saveReviewResponse(kpi, technical, user, draft), { statusCode: 409 });
+  await assert.rejects(cycles.saveReviewResponse(kpi, technical, org, draft), { statusCode: 404 });
+  const earlyResults = await cycles.cycleResults(kpi);
+  assert.equal(earlyResults.participants[0].score, null);
+  await assert.rejects(cycles.saveReviewResponse(kpi, technical, user, { ...draft, submit: true, version: 0 }), /Complete Evaluation/);
+
+  const completed = { version: 0, submit: true, sections: [{
+    sectionId: review.sections[0]._id,
+    ratings: { [technical]: 4, [behavioral]: 4, [kpi]: 4 },
+    kpiResults: { [kpi]: 91 },
+    evidenceUrl: 'https://example.test/review-evidence',
+  }] };
+  const submitted = await cycles.saveReviewResponse(kpi, technical, user, completed);
+  assert.ok(submitted.submittedAt);
+  assert.equal((await cycles.getReviewResponse(kpi, technical, user)).version, 1);
+  await assert.rejects(cycles.saveReviewResponse(kpi, technical, user, { ...completed, version: 1 }), { statusCode: 409 });
+  const results = await cycles.cycleResults(kpi);
+  assert.equal(results.participants[0].submitted, 1);
+  assert.equal(results.participants[0].score, 4);
+  assert.equal(results.participants[0].normalizedPercent, 75);
+});
+
+test('final score averages peers before applying role weights', () => {
+  const pinned = framework();
+  const assignments = [
+    { reviewerEmployeeId: user, role: 'self' },
+    { reviewerEmployeeId: technical, role: 'peer' },
+    { reviewerEmployeeId: behavioral, role: 'peer' },
+  ];
+  const responses = [1, 3, 5].map((rating, index) => ({
+    reviewerEmployeeId: assignments[index].reviewerEmployeeId,
+    submittedAt: new Date(),
+    sections: [{ ratings: { [technical]: rating, [behavioral]: rating, [kpi]: rating } }],
+  }));
+  assert.equal(participantResult(assignments, responses.slice(0, 2), pinned).score, null);
+  const { self, peer } = pinned.reviewerWeights;
+  assert.equal(participantResult(assignments, responses, pinned).score, (self + 4 * peer) / (self + peer));
+});
+
+test('HR can save and replace validated reviewer assignments on a draft', async (t) => {
+  const state = setup(t);
+  await service.createTemplate({ ...body(), status: 'active' }, user);
+  await approvals.submit(id, user, {});
+  await approvals.decide(id, org, true, {});
+
+  const employees = [technical, behavioral].map((_id) => ({ _id, employmentTypeId: type, managerId: kpi }));
+  t.mock.method(Employee, 'find', ({ _id }) => ({
+    select() { return this; }, lean: async () => employees.filter((employee) => _id.$in.includes(employee._id)),
+  }));
+  t.mock.method(User, 'countDocuments', ({ employee }) => employee.$in.length);
+  const eligible = t.mock.method(Employee, 'countDocuments', async (filter) => {
+    assert.deepEqual(filter.$or, [{ organizationId: org }, { organizationId: null }]);
+    return filter._id.$in.length;
+  });
+  const accounts = t.mock.method(User, 'find', ({ employee, status }) => {
+    assert.equal(status, 'active');
+    return {
+      select() { return this; },
+      lean: async () => employee.$in.map((employee) => ({ employee, role: employee === peerId ? 'employee' : 'admin' })),
+    };
+  });
+  let saved;
+  t.mock.method(Cycle, 'create', async (data) => {
+    const cycle = new Cycle({ ...data, _id: fw, __v: 0 });
+    await cycle.validate();
+    saved = cycle.toObject();
+    return saved;
+  });
+  t.mock.method(Cycle, 'findOne', () => ({ lean: async () => saved }));
+  t.mock.method(Cycle, 'findOneAndUpdate', (filter, changes) => ({ lean: async () => {
+    assert.equal(filter.__v, saved.__v);
+    assert.equal(filter.status, 'draft');
+    saved = { ...saved, ...changes.$set, __v: saved.__v + 1 };
+    return saved;
+  } }));
+
+  const self = { employeeId: technical, reviewerEmployeeId: technical, role: 'self' };
+  const peerId = '507f1f77bcf86cd799439019';
+  const peer = { employeeId: technical, reviewerEmployeeId: peerId, role: 'peer' };
+  const manager = { employeeId: technical, reviewerEmployeeId: kpi, role: 'manager' };
+  const request = {
+    name: 'Assignments', templateId: id, employeeIds: [technical, behavioral],
+    startDate: '2026-11-01', endDate: '2026-12-01',
+  };
+  for (const invalid of [
+    null, [self, { ...self, employeeId: technical.toUpperCase() }],
+    [{ ...self, reviewerEmployeeId: behavioral }],
+    [{ ...peer, employeeId: kpi }],
+    [{ ...peer, role: 'tech_lead' }],
+    [{ ...manager, reviewerEmployeeId: behavioral }],
+    [{ ...peer, reviewerEmployeeId: kpi }],
+  ]) await assert.rejects(cycles.createCycle({ ...request, reviewerAssignments: invalid }, user), { statusCode: 400 });
+
+  eligible.mock.mockImplementationOnce(async () => 0);
+  await assert.rejects(cycles.createCycle({ ...request, reviewerAssignments: [manager] }, user), /belong to the organization/);
+  accounts.mock.mockImplementationOnce(() => ({ select() { return this; }, lean: async () => [] }));
+  await assert.rejects(cycles.createCycle({ ...request, reviewerAssignments: [manager] }, user), /active account/);
+
+  const server = app.listen(0, '127.0.0.1');
+  t.after(() => server.close());
+  await new Promise((resolve) => server.once('listening', resolve));
+  const url = `http://127.0.0.1:${server.address().port}/api/review-cycles`;
+  const call = (method, path, role, data) => fetch(url + path, {
+    method, headers: { Authorization: `Bearer ${jwt.sign({ id: user, role }, process.env.JWT_SECRET)}`, 'Content-Type': 'application/json' },
+    body: data && JSON.stringify(data),
+  });
+  const created = await call('POST', '', 'hr', { ...request, reviewerAssignments: [self, peer, manager] });
+  assert.equal(created.status, 201);
+  assert.deepEqual((await created.json()).cycle.reviewerAssignments, [self, peer, manager]);
+  const detail = await call('GET', '/' + fw, 'admin');
+  assert.deepEqual((await detail.json()).cycle.reviewerAssignments, [self, peer, manager]);
+  const patch = { version: 0, employeeIds: [behavioral] };
+  assert.equal((await call('PATCH', '/' + fw, 'hr', patch)).status, 400);
+  patch.reviewerAssignments = [];
+  assert.equal((await call('PATCH', '/' + fw, 'admin', patch)).status, 403);
+  const updated = await call('PATCH', '/' + fw, 'hr', patch);
+  assert.equal(updated.status, 200);
+  assert.deepEqual((await updated.json()).cycle.reviewerAssignments, []);
+  assert.equal((await call('PATCH', '/' + fw, 'hr', patch)).status, 409);
+  assert.equal(state.template.approvalStatus, 'approved');
 });
 
 test('admin rejection and stale approval attempts cannot authorize a cycle', async (t) => {
@@ -391,4 +632,28 @@ test('Review Templates HTTP APIs enforce access and serve CRUD, previews and sna
   for (const role of ['department_manager', 'tech_lead']) {
     assert.equal((await send('POST', '/api/review-templates', role, body())).status, 403);
   }
+});
+
+
+test('draft cycle PATCH API requires HR and returns the edited cycle', async (t) => {
+  const calls = t.mock.method(cycles, 'updateCycle', async (cycleId, data, actor) => {
+    assert.equal(cycleId, id);
+    assert.equal(actor, user);
+    assert.deepEqual(data, { name: 'Edited draft', version: 0 });
+    return { _id: cycleId, name: data.name, __v: 1 };
+  });
+  const server = await new Promise((resolve) => {
+    const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
+  });
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  for (const role of [null, 'employee', 'tech_lead', 'department_manager', 'admin', 'hr']) {
+    const headers = { 'Content-Type': 'application/json' };
+    if (role) headers.Authorization = `Bearer ${jwt.sign({ id: user, role }, process.env.JWT_SECRET)}`;
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/api/review-cycles/${id}`, {
+      method: 'PATCH', headers, body: JSON.stringify({ name: 'Edited draft', version: 0 }),
+    });
+    assert.equal(response.status, role === 'hr' ? 200 : role ? 403 : 401);
+    if (role === 'hr') assert.equal((await response.json()).cycle.__v, 1);
+  }
+  assert.equal(calls.mock.callCount(), 1);
 });

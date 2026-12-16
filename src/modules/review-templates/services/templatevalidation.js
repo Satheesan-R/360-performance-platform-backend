@@ -91,8 +91,8 @@ function parseTemplate(body, create = false) {
   }
 
   if (Object.hasOwn(body, 'targetRole')) {
-    if (!['department_manager', 'all_employees'].includes(body.targetRole)) {
-      fail('Choose a supported template audience');
+    if (!['employee', 'tech_lead', 'department_manager'].includes(body.targetRole)) {
+      fail('targetRole must be employee, tech_lead, or department_manager');
     }
 
     data.targetRole = body.targetRole;

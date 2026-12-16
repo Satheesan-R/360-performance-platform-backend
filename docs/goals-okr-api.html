@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Goals and OKR API — Proposed Route Reference</title>
+<style>
+@page{size:A4;margin:17mm 16mm}*{box-sizing:border-box}body{font:10pt/1.45 Arial,sans-serif;color:#233249;margin:0}section{break-after:page}section:last-child{break-after:auto}h1{font-size:29pt;line-height:1.12;color:#142844;margin:18px 0}h2{font-size:21pt;color:#142844;margin:12px 0 16px}h3{font-size:12pt;color:#146e83;margin:17px 0 7px}p{margin:8px 0}code,pre{font-family:Consolas,monospace}code{font-size:9pt}pre{font-size:8.5pt;line-height:1.4;background:#f1f5f9;border-left:3px solid #168399;padding:11px;white-space:pre-wrap;overflow-wrap:anywhere}table{border-collapse:collapse;width:100%;font-size:9pt;margin:12px 0}th{text-align:left;background:#e8eff6;color:#142844}td,th{padding:7px 8px;border-bottom:1px solid #d6e0e9;vertical-align:top}tr{break-inside:avoid}.kicker{font-size:9pt;color:#146e83;font-weight:bold;letter-spacing:1px;text-transform:uppercase;border-bottom:2px solid #168399;padding-bottom:8px}.note{padding:11px 13px;background:#eef6f8;border-radius:4px}.small{font-size:8.5pt;color:#556477}li{margin:5px 0}ul{padding-left:20px}
+body{font-size:9pt;line-height:1.35}h2{font-size:20pt;margin:10px 0 12px}h3{margin:12px 0 6px}td,th{padding:6px 7px}pre{font-size:8pt;line-height:1.3;padding:9px}p{margin:6px 0}table{margin:9px 0}.small{font-size:8pt}</style></head><body>
+<section>
+<div class="kicker">360 Performance Platform · Proposed API · 01</div>
+<h1>Goals &amp; OKR<br>API Route Reference</h1>
+<p>Backend API design for goals, objectives, key results and progress check-ins.</p>
+<p class="small">Prepared 28 October 2026 · Version 0.1 · Fictional example data</p>
+<p class="note"><strong>Implementation status: proposed.</strong> Goal and OKR endpoints are not implemented in the inspected backend. Requests to these paths currently return 404. All routes, request fields, response shapes, validation and permissions in this document are recommendations for implementation, not existing backend behavior.</p>
+<h3>Connection and authentication</h3>
+<p>Proposed base paths: <code>/api/goals</code> and <code>/api/okrs</code>. Example local origin: <code>http://localhost:5000</code>; actual deployment host and port may differ.</p>
+<pre>Authorization: Bearer &lt;access_token&gt;
+Content-Type: application/json</pre>
+<p>Reuse the existing JWT middleware to require an active account, current role and current session version. Authorize every resource operation against the caller's organization and ownership or management scope.</p>
+<h3>Resource model</h3>
+<table><tr><th>Resource</th><th>Purpose</th></tr>
+<tr><td>Goal</td><td>An employee-owned outcome with a title, description, status, due date and progress percentage.</td></tr>
+<tr><td>Objective (OKR)</td><td>A qualitative outcome owned by an employee, with dated scope and measurable key results.</td></tr>
+<tr><td>Key result</td><td>A numeric measure with a baseline, target, unit and latest observed value.</td></tr>
+<tr><td>Check-in</td><td>An immutable progress observation with an optional note, actor and timestamp.</td></tr></table>
+<h3>Recommended access policy</h3>
+<p>Employees manage their own records. Department managers and tech leads read and manage records only within their assigned reporting scope. HR/admin can manage records in the organization. Team membership alone must not grant management rights. Ownership changes require an authorized manager or HR/admin; all owners must belong to the organization.</p>
+<p class="small">Use MongoDB ObjectIds for resource identifiers and ISO 8601 UTC timestamps for responses. Derive organizationId, createdBy and check-in actors from the session. This proposal does not add approval workflows, goal alignment links or review-cycle integration.</p>
+</section>
+<section>
+<div class="kicker">Goals &amp; OKR · Proposed goal routes · 02</div><h2>Goals</h2>
+<table><tr><th>Method / path</th><th>Purpose / proposed success</th></tr>
+<tr><td>GET /api/goals</td><td>List authorized goals; 200 {success, goals, page, limit, total}</td></tr>
+<tr><td>POST /api/goals</td><td>Create a goal; 201 {success, goal}</td></tr>
+<tr><td>GET /api/goals/:id</td><td>Read goal details; 200 {success, goal}</td></tr>
+<tr><td>PATCH /api/goals/:id</td><td>Update goal fields; 200 {success, goal}</td></tr>
+<tr><td>DELETE /api/goals/:id</td><td>Delete goal and its check-ins atomically; 204, no body</td></tr>
+<tr><td>POST /api/goals/:id/check-ins</td><td>Record progress; 201 {success, checkIn, goal}</td></tr>
+<tr><td>GET /api/goals/:id/check-ins</td><td>List progress history; 200 {success, checkIns, page, limit, total}</td></tr></table>
+<h3>Create a goal</h3>
+<pre>POST /api/goals
+{
+  "title": "Improve service reliability",
+  "description": "Reduce avoidable incidents in the payments service.",
+  "ownerId": "507f1f77bcf86cd799439012",
+  "dueDate": "2026-12-31"
+}</pre>
+<p><code>title</code>: required trimmed text, 1–160 characters. <code>description</code>: optional, up to 2,000 characters, default empty. <code>ownerId</code>: optional Employee ID, default caller's linked employee; assigning another owner requires management permission. <code>dueDate</code>: required valid YYYY-MM-DD date.</p>
+<pre>{ "success": true, "goal": {
+  "id": "507f1f77bcf86cd799439021",
+  "title": "Improve service reliability",
+  "description": "Reduce avoidable incidents in the payments service.",
+  "ownerId": "507f1f77bcf86cd799439012",
+  "status": "draft", "progress": 0, "dueDate": "2026-12-31",
+  "createdAt": "2026-10-28T04:30:00.000Z",
+  "updatedAt": "2026-10-28T04:30:00.000Z"
+} }</pre>
+<h3>Update, filter and check in</h3>
+<p>PATCH accepts a nonempty subset of <code>title</code>, <code>description</code>, <code>ownerId</code>, <code>dueDate</code>, <code>status</code>. Progress is written through check-ins. List filters: optional <code>ownerId</code> and <code>status</code>, with <code>page=1</code>, <code>limit=20</code> (maximum 100). Filters never expand the caller's access scope.</p>
+<pre>POST /api/goals/507f1f77bcf86cd799439021/check-ins
+{ "progress": 45, "note": "Alert coverage expanded to critical services." }</pre>
+<p><code>progress</code>: required number from 0 to 100. <code>note</code>: optional trimmed text, up to 2,000 characters. Check-ins are allowed only while active. History is paginated and newest first; its items include id, goalId, progress, note, createdBy and createdAt.</p>
+</section>
+<section>
+<div class="kicker">Goals &amp; OKR · Proposed objective routes · 03</div><h2>Objectives and key results</h2>
+<table><tr><th>Method / path</th><th>Purpose / proposed success</th></tr>
+<tr><td>GET /api/okrs</td><td>List objectives; 200 {success, objectives, page, limit, total}</td></tr>
+<tr><td>POST /api/okrs</td><td>Create objective; 201 {success, objective}</td></tr>
+<tr><td>GET /api/okrs/:id</td><td>Read objective with keyResults; 200 {success, objective}</td></tr>
+<tr><td>PATCH /api/okrs/:id</td><td>Update objective; 200 {success, objective}</td></tr>
+<tr><td>DELETE /api/okrs/:id</td><td>Delete objective, key results and check-ins atomically; 204</td></tr>
+<tr><td>POST /api/okrs/:id/key-results</td><td>Add a key result; 201 {success, keyResult}</td></tr>
+<tr><td>PATCH /api/okrs/:id/key-results/:keyResultId</td><td>Edit key-result definition; 200 {success, keyResult}</td></tr>
+<tr><td>DELETE /api/okrs/:id/key-results/:keyResultId</td><td>Delete key result and its check-ins atomically; 204</td></tr>
+<tr><td>POST /api/okrs/:id/key-results/:keyResultId/check-ins</td><td>Record measured value; 201 {success, checkIn, keyResult, objective}</td></tr></table>
+<h3>Create an objective</h3>
+<pre>POST /api/okrs
+{ "title": "Deliver a more reliable customer experience",
+  "description": "Improve performance and reduce incidents.",
+  "ownerId": "507f1f77bcf86cd799439012",
+  "startDate": "2026-10-01", "dueDate": "2026-12-31" }</pre>
+<p>Title, description and owner rules match goals. Both dates are required YYYY-MM-DD values; dueDate must be on or after startDate. New objectives start with <code>status: "draft"</code>, <code>progress: 0</code> and <code>keyResults: []</code>. Responses include id, input fields, status, progress, createdAt and updatedAt.</p>
+<h3>Add a key result</h3>
+<pre>POST /api/okrs/507f1f77bcf86cd799439031/key-results
+{ "title": "Reduce p95 API response time",
+  "unit": "ms", "startValue": 800, "targetValue": 400 }</pre>
+<p>Title: required trimmed text, 1–160 characters. Unit: required trimmed text, 1–30 characters. Start and target: required finite numbers; target must differ from start. The server sets currentValue to startValue and progress to 0; the returned key result also includes id, objectiveId and timestamps.</p>
+<p>Objective PATCH accepts a nonempty subset of title, description, ownerId, startDate, dueDate and status. List filters: ownerId, status, page and limit, using the same pagination rules as goals. Key-result PATCH accepts title, unit, startValue and targetValue; measurement definitions may change only before the first check-in, otherwise return 409.</p>
+</section>
+<section>
+<div class="kicker">Goals &amp; OKR · Proposed behavior and errors · 04</div><h2>Progress, lifecycle and errors</h2>
+<h3>Record key-result progress</h3>
+<pre>POST /api/okrs/507f1f77bcf86cd799439031/key-results/
+     507f1f77bcf86cd799439032/check-ins
+{ "value": 600, "note": "Measured after the caching rollout." }</pre>
+<p class="small">The endpoint above is one continuous URL; the line break is for readability.</p>
+<p>Value must be a finite number. Note is optional trimmed text, up to 2,000 characters. The objective must be active. Return the saved check-in (id, keyResultId, value, note, createdBy, createdAt), updated key result and updated objective.</p>
+<pre>rawProgress = (currentValue - startValue)
+              / (targetValue - startValue) * 100
+progress = clamp(rawProgress, 0, 100)</pre>
+<p>This supports increasing and decreasing targets. The example baseline 800, target 400 and current value 600 produces 50%. Objective progress is the equal-weight mean of its key-result percentages, rounded to two decimal places; no key results means 0%. Store the original measured value even when progress is clamped. The objective details response includes each key result's checkIns history, newest first, in this initial proposal.</p>
+<h3>Recommended lifecycle</h3>
+<table><tr><th>Current status</th><th>Allowed next status</th></tr>
+<tr><td>draft</td><td>active, cancelled</td></tr>
+<tr><td>active</td><td>completed, cancelled</td></tr>
+<tr><td>completed / cancelled</td><td>Terminal; reject further changes and check-ins with 409.</td></tr></table>
+<p>Marking completed requires progress of 100%; objectives must have at least one key result. Key results can be added or removed only while the objective is draft, keeping active scoring stable. Delete only draft goals/objectives; cancel active records to preserve history. Delete and check-in operations must commit parent/child changes atomically. Concurrent check-ins should be serialized per parent so current progress follows committed history.</p>
+<h3>Proposed errors</h3>
+<pre>{ "success": false, "message": "A valid dueDate is required" }</pre>
+<table><tr><th>Status</th><th>Use</th></tr>
+<tr><td>400</td><td>Invalid identifier, body, date, number, enum, pagination or unknown field.</td></tr>
+<tr><td>401</td><td>Authentication missing, invalid, expired or revoked. Existing authentication middleware may return only {message}.</td></tr>
+<tr><td>403</td><td>Record is accessible for reading but the requested mutation is forbidden.</td></tr>
+<tr><td>404</td><td>Resource absent or outside permitted read scope; nested key result must belong to the objective in the URL.</td></tr>
+<tr><td>409</td><td>Invalid lifecycle transition, terminal resource, or locked measurement definition.</td></tr>
+<tr><td>500</td><td>Unexpected server error; do not expose internal details.</td></tr></table>
+<p class="small">Existing backend integration points: src/app.js, src/middleware/auth.js and src/modules/organization. No source code or database changes are included with this design document.</p>
+</section></body></html>

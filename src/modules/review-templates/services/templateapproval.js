@@ -28,7 +28,7 @@ async function ready(template) {
   requireTemplateReady(template, framework);
   await validateDepartments(template);
   await validateEmploymentTypes(template, framework);
-  if (!['department_manager', 'all_employees'].includes(template.targetRole)) fail('Choose a template audience before approval');
+  if (!['employee', 'tech_lead', 'department_manager'].includes(template.targetRole)) fail('Select Employee, Tech Lead, or Department Manager before submitting');
 }
 
 async function save(template, data) {
