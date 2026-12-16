@@ -15,6 +15,11 @@ router.get('/', allowRoles('hr', 'admin'), async (req, res, next) => {
   catch (error) { next(error); }
 });
 
+router.patch('/:id', allowRoles('hr'), async (req, res, next) => {
+  try { res.json({ cycle: await service.updateCycle(req.params.id, req.body, req.user.id) }); }
+  catch (error) { next(error); }
+});
+
 router.get('/:id', allowRoles('hr', 'admin'), async (req, res, next) => {
   try { res.json({ cycle: await service.getCycle(req.params.id) }); }
   catch (error) { next(error); }
