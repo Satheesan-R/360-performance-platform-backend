@@ -70,7 +70,7 @@ function requireScoringReady(framework) {
   validateReviewers(framework);
   const active = (framework.competencies || []).filter((item) => (item.status || 'active') === 'active');
   const departmental = active.filter((item) => !item.core);
-  if (framework.coreWeight !== 100 && departmental.some((item) => item.weight > 0)) {
+  if (!framework.departmentalWeights && framework.coreWeight !== 100 && departmental.some((item) => item.weight > 0)) {
     for (const category of ['technical', 'behavioral']) {
       if (framework.categoryWeights[category] > 0 && !departmental.some((item) => item.category === category && item.weight > 0)) fail(`Add a positively weighted ${category} competency or set its category weight to zero`);
     }

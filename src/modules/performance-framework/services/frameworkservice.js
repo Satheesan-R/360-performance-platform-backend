@@ -10,7 +10,7 @@ const { requireScoringReady, scoringStatus } = require('./scoringvalidation');
 const { createCoreCompetencies } = require('./corecompetencies');
 
 const statuses = ['draft', 'active', 'archived'];
-const allowed = ['name', 'description', 'applicableEmploymentTypeIds', 'applicableJobRoles', 'status', 'enableCoreCompetencies', 'coreWeight'];
+const allowed = ['name', 'description', 'applicableEmploymentTypeIds', 'applicableJobRoles', 'status', 'enableCoreCompetencies', 'coreWeight', 'departmentalWeights'];
 const populate = [
   { path: 'applicableEmploymentTypeIds', select: 'name code isActive' },
   { path: 'createdBy', select: 'email role' },
@@ -22,6 +22,17 @@ function parseFields(body, create = false) {
   if (unknown.length) fail(`Unknown fields: ${unknown.join(', ')}`);
   if (!Object.keys(body).length) fail('At least one field is required');
   const data = {};
+  if (Object.hasOwn(body, 'departmentalWeights')) {
+    const weights = body.departmentalWeights;
+    const groups = ['technical', 'behavioral', 'kpi'];
+    if (!weights || typeof weights !== 'object' || Array.isArray(weights) ||
+        Object.keys(weights).length !== groups.length ||
+        groups.some((key) => !Number.isFinite(weights[key]) || weights[key] < 0 || weights[key] > 100) ||
+        Math.abs(groups.reduce((total, key) => total + weights[key], 0) - 100) >= 0.000001) {
+      fail('Technical, Behavioral, and KPI weights must total 100%');
+    }
+    data.departmentalWeights = weights;
+  }
   if (Object.hasOwn(body, 'coreWeight')) {
     if (typeof body.coreWeight !== 'number' || !Number.isFinite(body.coreWeight) || body.coreWeight < 0 || body.coreWeight > 100) fail('Core weight must be between 0 and 100');
     data.coreWeight = body.coreWeight;
@@ -138,6 +149,7 @@ async function updateFramework(id, body) {
     }
   }
   if (data.coreWeight !== undefined && existing.coreWeight === undefined && !data.competencies) fail('Enable core competencies before configuring core weight');
+  if (data.departmentalWeights && existing.coreWeight === undefined && !data.competencies) fail('Enable core competencies before configuring departmental groups');
   if (!Object.keys(data).length) return overview(existing);
   if ((data.status || existing.status) === 'active') requireScoringReady({ ...existing, ...data });
   const framework = await Framework.findOneAndUpdate(versionFilter(existing), { $set: data, $inc: { __v: 1 } }, { new: true, runValidators: true }).populate(populate);

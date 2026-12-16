@@ -95,7 +95,14 @@ function requireTemplateReady(template, framework) {
   for (const section of template.sections) {
     if (!section.competencyIds?.length && !section.kpiIds?.length && !section.questions?.length && section.allowComments === false) fail('Each active template section needs criteria, questions or a comment field');
   }
-  templateCriteria(template, framework);
+  const criteria = templateCriteria(template, framework);
+  if (framework.departmentalWeights) {
+    const required = new Set(template.sections.filter((section) => section.required)
+      .flatMap((section) => [...section.competencyIds, ...section.kpiIds].map(String)));
+    if (criteria.some((item) => item.effectiveWeight > 0 && !required.has(item.criterionId))) {
+      fail('Put all positively weighted criteria in required sections');
+    }
+  }
 }
 
 function frameworkForTemplate(template) {

@@ -233,3 +233,22 @@ test('core weights and selected departmental criteria share the score independen
   assert.deepEqual(effectiveCriteria(framework).map((item) => item.effectiveWeight), [...Array(10).fill(5), 15, 35]);
   assert.deepEqual(relations.templateCriteria({ sections }, framework).map((item) => item.effectiveWeight), [...Array(10).fill(5), 50]);
 });
+
+test('departmental groups apply their configured share once and normalize within each group', () => {
+  const { effectiveCriteria } = require('../src/modules/performance-framework/services/scoringpreview');
+  const framework = {
+    ...require('./fixtures/scoring.json'),
+    coreWeight: 50,
+    departmentalWeights: { technical: 40, behavioral: 20, kpi: 40 },
+    competencies: [
+      { _id: 'core', category: 'behavioral', core: true, weight: 100 },
+      { _id: 'tech-a', category: 'technical', weight: 10 },
+      { _id: 'tech-b', category: 'technical', weight: 30 },
+      { _id: 'behavior', category: 'behavioral', weight: 60 },
+    ],
+    kpis: [{ _id: 'kpi', weight: 40 }],
+  };
+  assert.deepEqual(effectiveCriteria(framework).map((item) => item.effectiveWeight), [50, 5, 15, 10, 20]);
+  assert.deepEqual(effectiveCriteria(framework, new Set(['tech-b', 'behavior', 'kpi'])).map((item) => item.effectiveWeight), [50, 20, 10, 20]);
+  assert.throws(() => effectiveCriteria(framework, new Set(['tech-b', 'behavior'])), /positively weighted kpi/);
+});
