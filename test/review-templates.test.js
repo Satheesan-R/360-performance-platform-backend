@@ -259,8 +259,9 @@ test('HR configuration targets department managers and validates selected depart
 });
 
 test('HR template targeting rejects other workflow levels and malformed settings', () => {
+  assert.equal(parseTemplate({ targetRole: 'all_employees' }).targetRole, 'all_employees');
   for (const targetRole of ['employee', 'tech_lead', 'hr', 'admin']) {
-    assert.throws(() => parseTemplate({ targetRole }), /department_manager only/);
+    assert.throws(() => parseTemplate({ targetRole }), /supported template audience/);
   }
 
   for (const data of [

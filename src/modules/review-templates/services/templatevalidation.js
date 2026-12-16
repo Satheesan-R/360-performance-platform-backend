@@ -91,8 +91,8 @@ function parseTemplate(body, create = false) {
   }
 
   if (Object.hasOwn(body, 'targetRole')) {
-    if (body.targetRole !== 'department_manager') {
-      fail('HR templates currently target department_manager only');
+    if (!['department_manager', 'all_employees'].includes(body.targetRole)) {
+      fail('Choose a supported template audience');
     }
 
     data.targetRole = body.targetRole;

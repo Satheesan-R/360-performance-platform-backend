@@ -28,7 +28,7 @@ async function ready(template) {
   requireTemplateReady(template, framework);
   await validateDepartments(template);
   await validateEmploymentTypes(template, framework);
-  if (template.targetRole !== 'department_manager') fail('This workflow requires a department-manager template');
+  if (!['department_manager', 'all_employees'].includes(template.targetRole)) fail('Choose a template audience before approval');
 }
 
 async function save(template, data) {
