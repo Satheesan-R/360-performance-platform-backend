@@ -18,7 +18,8 @@ const schema = new mongoose.Schema({
   reviewerAssignments: { type: [reviewerAssignmentSchema], default: [] },
   startDate: { type: Date, required: true },
   endDate: { type: Date, required: true },
-  status: { type: String, enum: ['draft'], default: 'draft' },
+  status: { type: String, enum: ['draft', 'published'], default: 'draft' },
+  publishedAt: { type: Date },
   createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, immutable: true },
 }, { timestamps: true, collection: 'reviewCycles' });
 

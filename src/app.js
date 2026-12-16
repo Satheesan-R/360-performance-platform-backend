@@ -17,6 +17,7 @@ const app = express();
 app.use(cors(
   {  origin: env.frontendUrl, credentials: true }
   ));
+app.use('/api/review-cycles', express.json({ limit: '512kb' }));
 app.use(express.json({ limit: '20kb'}
    ));
 
