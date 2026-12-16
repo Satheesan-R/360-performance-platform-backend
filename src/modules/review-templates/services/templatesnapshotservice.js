@@ -1,6 +1,6 @@
 const Snapshot = require('../models/templatesnapshot');
 const { getTemplate } = require('./templateservice');
-const { frameworkForTemplate, requireTemplateReady } = require('./templaterelations');
+const { frameworkForTemplate, requireTemplateReady, templateCriteria } = require('./templaterelations');
 const { fail, objectId } = require('../../organization/services/validation');
 
 async function createSnapshot(id, userId, body) {
@@ -21,6 +21,7 @@ async function createSnapshot(id, userId, body) {
     approvedBy: template.approvedBy ?? null,
     approvedAt: template.approvedAt ?? null,
     employmentTypeIds: template.employmentTypeIds || [], sections: template.sections || [], evidenceRequired: Boolean(template.evidenceRequired),
+    ...(framework.coreWeight === undefined ? {} : { criteriaWeights: templateCriteria(template, framework) }),
     frameworkVersion: template.frameworkVersion, framework: template.frameworkSnapshot }));
   try { return await Snapshot.create({ ...filter, configuration, createdBy: userId }); }
   catch (error) {

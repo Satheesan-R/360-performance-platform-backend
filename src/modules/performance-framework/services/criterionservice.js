@@ -45,6 +45,7 @@ async function mutateCriterion(frameworkId, kind, itemId, body) {
   } else {
     index = items.findIndex((item) => String(item._id).toLowerCase() === itemId.toLowerCase());
     if (index === -1) fail('Criterion was not found', 404);
+    if (items[index].core) fail('Core competencies are managed by the framework', 409);
     items[index] = { ...items[index], ...data, updatedAt: now };
   }
   if (framework.status === 'active') requireScoringReady({ ...framework, [kind]: items });

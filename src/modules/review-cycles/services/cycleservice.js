@@ -55,6 +55,7 @@ async function validateDraft(body, userId) {
   if (startDate >= endDate) fail('endDate must be after startDate');
   if (!await User.exists({ _id: userId, role: 'hr', status: 'active' })) fail('Only active HR users may create review cycles', 403);
 
+  if (existing && String(existing.templateId) !== body.templateId) fail('Choose the existing template or create a new draft', 409);
   const template = await approvedTemplate(body.templateId);
   const allowedDepartments = (template.departmentIds || []).map(String);
   if (allowedDepartments.length && requestedDepartments.some((id) => !allowedDepartments.includes(id))) fail('Cycle departments must match the approved template');

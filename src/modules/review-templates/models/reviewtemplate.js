@@ -5,6 +5,7 @@ const questionSchema = new mongoose.Schema({
   required: { type: Boolean, default: false },
 });
 const sectionSchema = new mongoose.Schema({
+  core: { type: Boolean },
   title: { type: String, required: true, trim: true, maxlength: 200 },
   competencyIds: [{ type: mongoose.Schema.Types.ObjectId }],
   kpiIds: [{ type: mongoose.Schema.Types.ObjectId }],

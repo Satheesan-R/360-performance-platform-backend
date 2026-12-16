@@ -9,6 +9,7 @@ const common = {
 
 const competencySchema = new mongoose.Schema({
   ...common,
+  core: { type: Boolean },
   category: { type: String, enum: ['technical', 'behavioral'], required: true },
 }, { timestamps: true });
 

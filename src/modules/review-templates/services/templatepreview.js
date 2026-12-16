@@ -7,12 +7,16 @@ const {
   validateEmploymentTypes,
   employmentTypeLookup,
   validateDepartments,
+  templateCriteria,
+  withCoreSection,
 } = require('./templaterelations');
-const { effectiveCriteria } = require('../../performance-framework/services/scoringpreview');
 const { fail } = require('../../organization/services/validation');
 
-async function renderPreview(template, checkEmploymentTypes = !template.frameworkSnapshot, checkDepartments = !template.frameworkSnapshot) {
+async function renderPreview(template, checkEmploymentTypes = !template.frameworkSnapshot, checkDepartments = !template.frameworkSnapshot, proposed = false) {
   const framework = frameworkForTemplate(template) || await resolveFramework(template);
+  if (proposed) {
+    template = { ...template, sections: withCoreSection(template.sections, framework) };
+  }
   let validation = { ready: true, message: null };
   try {
     if (checkEmploymentTypes) await validateEmploymentTypes(template, framework);
@@ -37,7 +41,7 @@ async function renderPreview(template, checkEmploymentTypes = !template.framewor
     effectiveEmploymentTypeIds,
     effectiveEmploymentTypes: effectiveEmploymentTypeIds.map((id) => types.get(String(id))).filter(Boolean),
     ratingScale: framework.ratingScale ?? null, validation,
-    criteriaWeights: validation.ready ? effectiveCriteria(framework) : [],
+    criteriaWeights: validation.ready ? templateCriteria(template, framework) : [],
     sections: (template.sections || []).map((section) => ({
       ...section, competencies: resolve(section.competencyIds, framework.competencies), kpis: resolve(section.kpiIds, framework.kpis),
       evidenceRequired: Boolean(template.evidenceRequired || section.evidenceRequired),
@@ -59,7 +63,8 @@ async function previewTemplate(id, body) {
   return renderPreview(
     candidate,
     !candidate.frameworkSnapshot || Object.hasOwn(data, 'employmentTypeIds') || Object.hasOwn(data, 'frameworkId'),
-    !candidate.frameworkSnapshot || Object.hasOwn(data, 'departmentIds')
+    !candidate.frameworkSnapshot || Object.hasOwn(data, 'departmentIds'),
+    true
   );
 }
 

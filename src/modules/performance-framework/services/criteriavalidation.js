@@ -34,18 +34,23 @@ function scoringSummary(framework) {
   const active = (items) => (items || []).filter((item) => (item.status || 'active') === 'active');
   const competencies = active(framework.competencies);
   const kpis = active(framework.kpis);
-  const all = [...competencies, ...kpis];
+  const all = [...competencies.filter((item) => !item.core), ...kpis];
   const totalWeight = all.reduce((sum, item) => sum + item.weight, 0);
   const weightsValid = all.every((item) => typeof item.weight === 'number' && Number.isFinite(item.weight) && item.weight >= 0 && item.weight <= 100);
+  const groups = framework.departmentalWeights;
+  const groupsReady = groups && Object.entries(groups).every(([group, weight]) => weight === 0 || all.some((item) =>
+    (item.category || 'kpi') === group && item.weight > 0));
+  const validTotal = groups ? groupsReady : all.length > 0 && Math.abs(totalWeight - 100) < 0.000001;
   return {
     competencyCount: competencies.length,
     kpiCount: kpis.length,
     totalWeight,
-    weightsValid: weightsValid && all.length > 0 && Math.abs(totalWeight - 100) < 0.000001,
+    weightsValid: weightsValid && (framework.coreWeight === 100 || validTotal),
   };
 }
 
 function requireValidWeights(framework) {
+  if (framework.departmentalWeights && !scoringSummary(framework).weightsValid) fail('Add a positively weighted criterion to each scoring group with a positive share');
   if (!scoringSummary(framework).weightsValid) fail('Active competency and KPI weights must total 100% before activating or changing an active framework');
 }
 
