@@ -229,7 +229,7 @@ test('core weights and selected departmental criteria share the score independen
   };
   const sections = relations.withCoreSection([{ title: 'Department', kpiIds: ['selected'] }], framework);
   assert.equal(sections[0].required, true);
-  assert.deepEqual(sections[0].competencyIds, ['0', '1', '2', '3']);
-  assert.deepEqual(effectiveCriteria(framework).map((item) => item.effectiveWeight), [12.5, 12.5, 12.5, 12.5, 15, 35]);
-  assert.deepEqual(relations.templateCriteria({ sections }, framework).map((item) => item.effectiveWeight), [12.5, 12.5, 12.5, 12.5, 50]);
+  assert.deepEqual(sections[0].competencyIds, Array.from({ length: 10 }, (_, index) => String(index)));
+  assert.deepEqual(effectiveCriteria(framework).map((item) => item.effectiveWeight), [...Array(10).fill(5), 15, 35]);
+  assert.deepEqual(relations.templateCriteria({ sections }, framework).map((item) => item.effectiveWeight), [...Array(10).fill(5), 50]);
 });

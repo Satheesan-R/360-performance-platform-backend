@@ -56,7 +56,7 @@ function withCoreSection(sections, framework) {
   })).filter((section) => section.competencyIds.length || section.kpiIds?.length || section.questions?.length || section.allowComments !== false);
   return [{
     ...(existing?._id ? { _id: existing._id } : {}),
-    core: true, title: 'Core Competencies', competencyIds: ids, kpiIds: [],
+    core: true, title: 'Core (General) Performance', competencyIds: ids, kpiIds: [],
     questions: [], required: true, allowComments: false, commentsRequired: false, evidenceRequired: false,
   }, ...departmental];
 }
@@ -89,7 +89,7 @@ function requireTemplateReady(template, framework) {
     const ids = (framework.competencies || []).filter((item) => item.core).map((item) => String(item._id));
     if (core.length !== 1 || !core[0].required || ids.length !== core[0].competencyIds.length ||
         ids.some((id) => !core[0].competencyIds.some((selected) => String(selected) === id))) {
-      fail('Save the template to include the required Core Competencies section');
+      fail('Save the template to include the required Core (General) Performance section');
     }
   }
   for (const section of template.sections) {

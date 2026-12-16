@@ -106,15 +106,33 @@ async function updateFramework(id, body) {
   }
   if (data.enableCoreCompetencies) {
     delete data.enableCoreCompetencies;
-    if (existing.coreWeight === undefined) {
+    const defaults = createCoreCompetencies();
+    const savedCore = (existing.competencies || []).filter((item) => item.core);
+    const currentNames = new Set(savedCore.map((item) => item.name));
+    if (savedCore.length !== defaults.length || defaults.some((item) => !currentNames.has(item.name))) {
       if (existing.status !== 'draft') fail('Move the framework to draft before enabling core competencies', 409);
-      data.coreWeight ??= 50;
+      data.coreWeight ??= existing.coreWeight ?? 50;
       const competencies = [...(existing.competencies || [])];
-      for (const core of createCoreCompetencies()) {
-        const index = competencies.findIndex((item) => item.category === 'behavioral' && item.name.toLowerCase() === core.name.toLowerCase());
+      const previousNames = new Map([
+        ['Accountability & Ownership', 'Accountability'],
+        ['Collaboration & Teamwork', 'Teamwork'],
+        ['Communication Skills', 'Communication'],
+        ['Problem Solving Skills', 'Problem Solving'],
+      ]);
+      for (const core of defaults) {
+        const previousName = previousNames.get(core.name);
+        let index = competencies.findIndex((item) =>
+          item.core && (item.name === core.name || item.name === previousName));
+        if (index < 0 && existing.coreWeight === undefined) {
+          index = competencies.findIndex((item) => item.category === 'behavioral' &&
+            item.name.toLowerCase() === core.name.toLowerCase());
+        }
         if (index < 0) competencies.push(core);
         else competencies[index] = { ...competencies[index], ...core };
       }
+      // Keep existing IDs for the four renamed areas and order the core list consistently.
+      const updatedCore = defaults.map(({ name }) => competencies.find((item) => item.core && item.name === name));
+      competencies.splice(0, competencies.length, ...updatedCore, ...competencies.filter((item) => !item.core));
       if (competencies.length > 100) fail('A framework can contain at most 100 competencies');
       data.competencies = competencies;
     }

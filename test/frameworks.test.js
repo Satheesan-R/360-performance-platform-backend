@@ -38,11 +38,19 @@ test('framework create records authenticated creator and validates company emplo
   const framework = await service.createFramework({ name: 'Engineering', applicableEmploymentTypeIds: [id] }, user);
   assert.equal(framework.organizationId, org);
   assert.equal(framework.createdBy, user);
-  assert.equal(framework.competencyCount, 4);
+  assert.equal(framework.competencyCount, 10);
   assert.equal(framework.coreWeight, 50);
   assert.deepEqual(framework.competencies.map(({ name, category }) => [name, category]), [
-    ['Teamwork', 'behavioral'], ['Communication', 'behavioral'],
-    ['Accountability', 'behavioral'], ['Problem Solving', 'behavioral'],
+    ['Accountability & Ownership', 'behavioral'],
+    ['Results Orientation', 'behavioral'],
+    ['Collaboration & Teamwork', 'behavioral'],
+    ['Communication Skills', 'behavioral'],
+    ['Problem Solving Skills', 'behavioral'],
+    ['Quality Mindset', 'behavioral'],
+    ['Adaptability & Learning Agility', 'behavioral'],
+    ['Innovation & Initiative', 'behavioral'],
+    ['Integrity & Professionalism', 'behavioral'],
+    ['Time & Priority Management', 'behavioral'],
   ]);
   assert.equal(framework.kpiCount, 0);
   assert.equal(framework.ratingScale, null);
